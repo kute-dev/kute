@@ -903,6 +903,19 @@ func (m Model) emptyBody(width, height int) string {
 			dim.Render("only routes the gateway accepted onto this listener are listed"),
 			"",
 		}
+	} else if m.releasePodView && m.originName != "" {
+		// An owner-scoped Pods view (openOwnedPods) answers for that owner
+		// alone — a Deployment scaled to zero has no pods while its
+		// namespace is full of them.
+		explainer := "only pods this " + strings.ToLower(string(m.originKind)) + " controls are listed"
+		if m.originKind == kube.KindHelmRelease {
+			explainer = "only pods controlled by the release's own workloads are listed"
+		}
+		lines = []string{
+			text.Render("no "+kind+" owned by ") + ns.Render(m.originName),
+			dim.Render(explainer),
+			"",
+		}
 	} else if m.desc.ClusterScoped {
 		// Cluster-scoped kinds (Nodes, Namespaces, Forwards) have no
 		// namespace to name — "no X in <ns>" would misdescribe scope the

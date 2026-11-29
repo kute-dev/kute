@@ -226,6 +226,31 @@ func TestEnterOnWorkloadShowsOnlyOwnedPods(t *testing.T) {
 	}
 }
 
+// TestEnterOnScaledDownDeploymentSaysItOwnsNoPods pins that the
+// owner-scoped Pods view's empty state answers for the owner: "no pods in
+// default" would be false for a namespace whose other workloads have pods.
+func TestEnterOnScaledDownDeploymentSaysItOwnsNoPods(t *testing.T) {
+	_, otherPod := deploymentPod("default", "worker", "6dc86456b8", "dc866")
+	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{
+		kube.KindDeployment: {deploymentObjReplicas("default", "api", 0)},
+		kube.KindPod:        {otherPod},
+	}}
+	session := newSession()
+	session.Location.Kind = kube.KindDeployment
+	m := New(Config{Session: session, Lister: lister})
+	m.SetSize(120, 36)
+	m = step(t, m, m.Init()())
+
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	view := plain(m.Render())
+	if !strings.Contains(view, "no pods owned by api") {
+		t.Fatalf("expected an owner-scoped empty state:\n%s", view)
+	}
+	if strings.Contains(view, "no pods in default") {
+		t.Fatalf("empty state claims the whole namespace has no pods:\n%s", view)
+	}
+}
+
 func TestEscFromDeploymentPodsReturnsToDeploymentAndSelectsRow(t *testing.T) {
 	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{
 		kube.KindDeployment: {
