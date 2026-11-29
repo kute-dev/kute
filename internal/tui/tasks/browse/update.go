@@ -219,17 +219,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		cmd := m.switchKind(msg.Kind)
-		if msg.Filter != "" {
-			// 23b: "↵ on a listener filters to attached routes" — switchKind
-			// (via resetAndLoad) already cleared any prior filter, which is
-			// right for a bare kind switch but not for this one, which
-			// arrives with its own destination filter already chosen.
-			m.filterActive = true
-			m.setFilter(msg.Filter)
-			m.filterInput.Focus()
+		if msg.Listener != nil {
+			return m, m.openListenerRoutes(msg.Kind, *msg.Listener)
 		}
-		return m, cmd
+		return m, m.switchKind(msg.Kind)
 	case tui.GotoResourceMsg:
 		return m, m.goToResource(msg)
 	case tui.SwitchNamespaceMsg:

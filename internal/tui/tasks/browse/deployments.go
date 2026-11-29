@@ -99,6 +99,31 @@ func (m *Model) openOwnedPods(originKind kube.ResourceKind, row resources.Row, s
 	return tea.Batch(cmds...)
 }
 
+// openListenerRoutes switches to kind's list narrowed to the routes
+// attached to listener (23b's "↵ on a listener filters to attached
+// routes"), resolved from each route's own status.parents in load() — a
+// route's name says nothing about which Gateway it attached to.
+func (m *Model) openListenerRoutes(kind kube.ResourceKind, listener resources.GatewayListener) tea.Cmd {
+	if m.session == nil {
+		return nil
+	}
+	if _, ok := m.session.Registry.Descriptor(kind); !ok {
+		return nil
+	}
+	// switchKind is a no-op when kind is already showing; resetAndLoad then
+	// clears whatever the previous view held either way.
+	_ = m.switchKind(kind)
+	_ = m.resetAndLoad()
+	m.routeListener = &listener
+	m.rows, m.visible, m.display = nil, nil, nil
+	m.cachedView = false
+	// Supersede the unscoped load switchKind/resetAndLoad issued, so its
+	// reply can't briefly show every route.
+	m.reloadEpoch++
+	m.metricsEpoch++
+	return tea.Batch(m.load(), m.spinner.Tick)
+}
+
 // backToOrigin reverses openDeploymentPods/openStatefulSetPods/
 // openDaemonSetPods/openReleaseObjects/openJobPods/openCronJobPods (jobs.go):
 // switches back to the origin kind and selects the row esc came from, via

@@ -770,7 +770,7 @@ func gotoDispatch(sess *Session, item palette.Item) tea.Cmd {
 	}
 	switch target.action {
 	case gotoSwitchKind:
-		return GotoKind(sess, target.kind, "")
+		return GotoKind(sess, target.kind)
 	case gotoOpenResource:
 		return GotoResource(sess, target.kind, target.namespace, target.name)
 	case gotoSwitchNamespace:
@@ -821,11 +821,20 @@ func GotoResource(sess *Session, kind kube.ResourceKind, namespace, name string)
 	return func() tea.Msg { return GotoResourceMsg{Kind: kind, Namespace: namespace, Name: name} }
 }
 
-// GotoKind mirrors GotoResource for a bare kind switch (routetable's
-// Gateway → HTTPRoute listener-filter jump, gotoDispatch's gotoSwitchKind).
-func GotoKind(sess *Session, kind kube.ResourceKind, filter string) tea.Cmd {
+// GotoKind mirrors GotoResource for a bare kind switch (gotoDispatch's
+// gotoSwitchKind).
+func GotoKind(sess *Session, kind kube.ResourceKind) tea.Cmd {
 	if sess != nil {
 		pushRecentKind(sess, kind)
 	}
-	return func() tea.Msg { return GotoKindMsg{Kind: kind, Filter: filter} }
+	return func() tea.Msg { return GotoKindMsg{Kind: kind} }
+}
+
+// GotoListenerRoutes is GotoKind narrowed to the routes of kind attached to
+// one Gateway listener (routetable's 23b "↵ on a listener" jump).
+func GotoListenerRoutes(sess *Session, kind kube.ResourceKind, listener resources.GatewayListener) tea.Cmd {
+	if sess != nil {
+		pushRecentKind(sess, kind)
+	}
+	return func() tea.Msg { return GotoKindMsg{Kind: kind, Listener: &listener} }
 }

@@ -3,12 +3,14 @@ package routetable
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/kute-dev/kute/internal/kube"
+	"github.com/kute-dev/kute/internal/resources"
 	"github.com/kute-dev/kute/internal/tui"
 	"github.com/kute-dev/kute/internal/tui/components"
 	"github.com/kute-dev/kute/internal/tui/verbs"
@@ -311,40 +313,41 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-// selectedListenerRouteFilter computes the destination HTTPRoute list's
-// filter query for the currently selected Gateway listener (§23b: "↵ on a
-// listener filters to attached routes"): the listener's own hostname when it
-// has one, or this Gateway's own ATTACHED-cell text ("gw/<name>") for a
-// wildcard listener, which can't be told apart from another one on the same
-// Gateway by hostname alone. ok is false with no selected listener.
-func (m Model) selectedListenerRouteFilter() (string, bool) {
+// selectedListenerScope names the currently selected Gateway listener as the
+// destination HTTPRoute list's scope (§23b: "↵ on a listener filters to
+// attached routes"). It used to be a fuzzy filter query — the listener's
+// hostname, or "gw/<name>" — matched against route *names*, which can't say
+// which Gateway a route attached to: "gw/…" matched nothing at all and a
+// hostname matched by coincidence. ok is false with no selected listener.
+func (m Model) selectedListenerScope() (resources.GatewayListener, bool) {
 	listener, ok := m.selectedListener()
 	if !ok {
-		return "", false
+		return resources.GatewayListener{}, false
 	}
-	if listener.hostname != "" {
-		return listener.hostname, true
-	}
-	return "gw/" + m.name, true
+	protocol, _, _ := strings.Cut(listener.protoPort, ":")
+	return resources.GatewayListener{
+		Namespace: m.namespace,
+		Gateway:   m.name,
+		Name:      listener.name,
+		Protocol:  protocol,
+		Hostname:  listener.hostname,
+	}, true
 }
 
 // openSelectedEnter resolves '↵': for the Ingress/HTTPRoute flavors, jump to
 // the selected row's backend Service (docs/design README.md §23a/§23b); for
-// Gateway, jump to the HTTPRoute list pre-filtered to the selected listener's
-// hostname (§23b: "↵ on a listener filters to attached routes") — or, for a
-// wildcard listener with no hostname of its own, to this Gateway's own
-// attached routes (its ATTACHED cell text, "gw/<name>") rather than every
-// HTTPRoute in the namespace, since a wildcard listener can't be told apart
-// from another one on the same Gateway by hostname alone. Both go through
+// Gateway, jump to the HTTPRoute list narrowed to the routes attached to the
+// selected listener (§23b: "↵ on a listener filters to attached routes",
+// resources.RouteAttachedToListener). Both go through
 // tui.GotoResource/GotoKind, the same navigation poddetail/events/the root
 // shell's palette Enter all use.
 func (m Model) openSelectedEnter() (tea.Cmd, bool) {
 	if m.flavor == flavorGateway {
-		filter, ok := m.selectedListenerRouteFilter()
+		listener, ok := m.selectedListenerScope()
 		if !ok {
 			return nil, false
 		}
-		return tui.GotoKind(m.session, kube.KindHTTPRoute, filter), true
+		return tui.GotoListenerRoutes(m.session, kube.KindHTTPRoute, listener), true
 	}
 	row, ok := m.selectedRouteRow()
 	if !ok || row.backendName == "" {

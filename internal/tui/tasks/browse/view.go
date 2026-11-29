@@ -84,6 +84,13 @@ func (m Model) Header() tui.HeaderState {
 			tui.Crumb{Text: m.originName, Style: dim},
 		)
 	}
+	if m.routeListener != nil {
+		// 23b's listener-scoped route list: "… › gw/public › https › HTTPRoutes".
+		crumbs = append(crumbs,
+			tui.Crumb{Text: " › ", Style: ghost},
+			tui.Crumb{Text: m.routeListener.Label(), Style: dim},
+		)
+	}
 	crumbs = append(crumbs,
 		tui.Crumb{Text: " › ", Style: ghost},
 		tui.Crumb{Text: verbs.Goto.Key + " ", Style: keyHint},
@@ -888,7 +895,15 @@ func (m Model) emptyBody(width, height int) string {
 
 	kind := lowerDisplay(m.desc.Display)
 	var lines []string
-	if m.desc.ClusterScoped {
+	if m.routeListener != nil {
+		// A scoped list's empty state is a claim about the scope, not the
+		// namespace: other routes may well exist, just none attached here.
+		lines = []string{
+			text.Render("no "+kind+" attached to ") + ns.Render(m.routeListener.Label()),
+			dim.Render("only routes the gateway accepted onto this listener are listed"),
+			"",
+		}
+	} else if m.desc.ClusterScoped {
 		// Cluster-scoped kinds (Nodes, Namespaces, Forwards) have no
 		// namespace to name — "no X in <ns>" would misdescribe scope the
 		// same way the header breadcrumb already drops the namespace

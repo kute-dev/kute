@@ -396,10 +396,11 @@ func TestLoadGatewayListeners(t *testing.T) {
 	}
 
 	// The hostname-less listener renders as "*" but, loaded through the
-	// real loader, ↵ still filters on this Gateway rather than on "*".
+	// real loader, ↵ still scopes to it with no hostname rather than "*".
 	m.selected = 1
-	if filter, ok := m.selectedListenerRouteFilter(); !ok || filter != "gw/public" {
-		t.Fatalf("filter = %q, ok=%v, want \"gw/public\", true", filter, ok)
+	want := resources.GatewayListener{Namespace: "default", Gateway: "public", Name: m.listeners[1].name, Protocol: "HTTP"}
+	if scope, ok := m.selectedListenerScope(); !ok || scope != want {
+		t.Fatalf("scope = %+v, ok=%v, want %+v", scope, ok, want)
 	}
 	if view := plain(m.Render()); !strings.Contains(view, "HTTP:80") || !strings.Contains(view, " * ") {
 		t.Fatalf("view should render the hostname-less listener as *:\n%s", view)
@@ -605,28 +606,20 @@ func TestOpenSelectedEnterJumpsToBackendService(t *testing.T) {
 	}
 }
 
-// TestSelectedListenerRouteFilterUsesHostnameOrFallsBackToGateway pins 23b
-// (docs/design README.md:292: "↵ on a listener filters to attached routes"):
-// a listener with its own hostname filters by that hostname; a wildcard
-// listener (no hostname) falls back to this Gateway's own ATTACHED-cell
-// text so it still narrows to this Gateway's routes rather than showing
-// every HTTPRoute in the namespace.
-func TestSelectedListenerRouteFilterUsesHostnameOrFallsBackToGateway(t *testing.T) {
-	m := Model{flavor: flavorGateway, name: "public", listeners: []listenerRow{{name: "https", hostname: "api.example.com"}}}
-	filter, ok := m.selectedListenerRouteFilter()
-	if !ok || filter != "api.example.com" {
-		t.Fatalf("filter = %q, ok=%v, want \"api.example.com\", true", filter, ok)
-	}
-
-	m = Model{flavor: flavorGateway, name: "public", listeners: []listenerRow{{name: "http", hostname: ""}}}
-	filter, ok = m.selectedListenerRouteFilter()
-	if !ok || filter != "gw/public" {
-		t.Fatalf("filter = %q, ok=%v, want \"gw/public\", true (wildcard listener fallback)", filter, ok)
+// TestSelectedListenerScopeNamesTheListener pins 23b (docs/design
+// README.md:292: "↵ on a listener filters to attached routes"): the jump
+// carries the listener itself — Gateway, name, protocol, raw hostname — for
+// the route list to resolve attachment against, never a name filter.
+func TestSelectedListenerScopeNamesTheListener(t *testing.T) {
+	m := Model{flavor: flavorGateway, namespace: "edge", name: "public", listeners: []listenerRow{{name: "https", protoPort: "HTTPS:443", hostname: "api.example.com"}}}
+	want := resources.GatewayListener{Namespace: "edge", Gateway: "public", Name: "https", Protocol: "HTTPS", Hostname: "api.example.com"}
+	if scope, ok := m.selectedListenerScope(); !ok || scope != want {
+		t.Fatalf("scope = %+v, ok=%v, want %+v", scope, ok, want)
 	}
 
 	m = Model{flavor: flavorGateway}
-	if _, ok := m.selectedListenerRouteFilter(); ok {
-		t.Fatal("expected no filter with no selected listener")
+	if _, ok := m.selectedListenerScope(); ok {
+		t.Fatal("expected no scope with no selected listener")
 	}
 }
 

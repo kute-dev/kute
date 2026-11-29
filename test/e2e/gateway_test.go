@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"testing"
+	"time"
 )
 
 // TestGatewayAPIScreens covers §23b, which had no fixture and no test — §23a
@@ -97,6 +98,19 @@ func TestGatewayAPIScreens(t *testing.T) {
 		// The class the Gateway declares, which the listener rows do not
 		// carry themselves.
 		a.WaitForWrapped("kute-e2e-class", Settle)
+
+		// ↵ on a listener lists the routes attached to it, read from each
+		// route's own status: shop-route was accepted onto http, while
+		// stale-route names https and was refused. Fenced on the
+		// breadcrumb's listener segment, which the screen being left never
+		// renders.
+		a.selectRow(t, "http")
+		a.Enter()
+		a.WaitFor("gw/public › http", Settle)
+		a.WaitFor("shop-route", Settle)
+		a.Never("stale-route", time.Second)
+		a.Esc()
+		a.WaitFor("Gateway/public", Settle)
 
 		a.Esc()
 		a.WaitFor("Gateways", Settle)

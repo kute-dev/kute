@@ -21,6 +21,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/kute-dev/kute/internal/tui/components/textfield"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kute-dev/kute/internal/kube"
@@ -652,6 +653,10 @@ type Model struct {
 	// filter: a name is not a Pod identity.
 	releasePodSources []kube.HelmReleasePodSource
 	releasePodView    bool
+	// routeListener narrows the current route list to the routes attached
+	// to one Gateway listener (23b's ↵ on a listener, openListenerRoutes) —
+	// like releasePodSources, a scope kept apart from the fuzzy filter.
+	routeListener *resources.GatewayListener
 
 	// reloadEpoch/metricsEpoch guard debounced/ticked reloads against a
 	// kind switch mid-flight (Phase 2): a scheduled tick only acts if the
@@ -1113,6 +1118,17 @@ func (m Model) load() tea.Cmd {
 			if err == nil {
 				rows = resources.Project(desc, helmObjs)
 			}
+		} else if m.routeListener != nil {
+			var objs []runtime.Object
+			if objs, err = lister.ListRaw(ctx, kind, ns); err == nil {
+				attached := make([]runtime.Object, 0, len(objs))
+				for _, obj := range objs {
+					if u, ok := obj.(*unstructured.Unstructured); ok && resources.RouteAttachedToListener(u, *m.routeListener) {
+						attached = append(attached, obj)
+					}
+				}
+				rows = resources.Project(desc, attached)
+			}
 		} else if kind == kube.KindPod && m.releasePodView {
 			podObjs, err = lister.ListRaw(ctx, kube.KindPod, ns)
 			if err == nil {
@@ -1421,7 +1437,7 @@ func (m Model) cachedEntryFor(kind kube.ResourceKind, namespace string) (cachedR
 // kind/namespace, called once a load succeeds (applyRowsLoaded) — a copy,
 // since m.rows is mutated in place by later sorts/marks.
 func (m *Model) cacheCurrentRows() {
-	if m.releasePodView {
+	if m.releasePodView || m.routeListener != nil {
 		return
 	}
 	if m.rowCache == nil {
@@ -1465,6 +1481,7 @@ func (m *Model) resetAndLoad() tea.Cmd {
 	m.helmReleases = nil
 	m.releasePodSources = nil
 	m.releasePodView = false
+	m.routeListener = nil
 	m.chartCacheNote = chartCacheNote{}
 	m.helmUnreadable = 0
 	m.visible = nil

@@ -1,6 +1,7 @@
 package browse
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/kute-dev/kute/internal/kube"
 	"github.com/kute-dev/kute/internal/resources"
+	"github.com/kute-dev/kute/internal/tui"
 )
 
 func testIngressRow(name, ns string) *networkingv1.Ingress {
@@ -137,5 +139,78 @@ func TestIngressKeybarOmitsGenericOpenHint(t *testing.T) {
 	}
 	if hasOpenHint {
 		t.Fatalf("expected no generic ↵ open in the Ingress keybar, got %+v", m.Keybar().Groups)
+	}
+}
+
+// attachedRoute builds an HTTPRoute whose status reports one Accepted parent
+// Gateway (empty section for none).
+func attachedRoute(ns, name, gateway, section string, hostnames ...string) *unstructured.Unstructured {
+	parentRef := map[string]any{"name": gateway}
+	if section != "" {
+		parentRef["sectionName"] = section
+	}
+	hosts := make([]any, len(hostnames))
+	for i, h := range hostnames {
+		hosts[i] = h
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gateway.networking.k8s.io/v1",
+		"kind":       "HTTPRoute",
+		"metadata":   map[string]any{"name": name, "namespace": ns},
+		"spec":       map[string]any{"hostnames": hosts},
+		"status": map[string]any{"parents": []any{map[string]any{
+			"parentRef":  parentRef,
+			"conditions": []any{map[string]any{"type": "Accepted", "status": "True"}},
+		}}},
+	}}
+}
+
+// TestGotoListenerRoutesShowsOnlyAttachedRoutes pins 23b's "↵ on a listener
+// filters to attached routes" through browse: the jump used to pre-fill the
+// fuzzy name filter with "gw/public" (matching no route name, ever) or the
+// listener's hostname (matching names by coincidence). It must list exactly
+// the routes attached to that listener, keep the user's filter empty, and
+// say so in the breadcrumb and the empty state.
+func TestGotoListenerRoutesShowsOnlyAttachedRoutes(t *testing.T) {
+	dk := kube.DiscoveredKind{
+		Kind: "HTTPRoute", Plural: "httproutes", Group: "gateway.networking.k8s.io",
+		Versions: []kube.CRDVersion{{Name: "v1", Served: true, Storage: true}}, Established: true,
+	}
+	reg, _ := resources.BuildDiscoveredRegistry([]kube.DiscoveredKind{dk}, nil)
+	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{
+		kube.KindHTTPRoute: {
+			attachedRoute("default", "shop", "public", "https"),
+			attachedRoute("default", "api", "public", "", "api.example.com"),
+			attachedRoute("default", "plain-http", "public", "http"),
+			attachedRoute("default", "internal", "private", "https"),
+		},
+	}}
+	session := newSession()
+	session.Registry = reg
+	m := New(Config{Session: session, Lister: lister})
+	m.SetSize(120, 36)
+	m = step(t, m, m.Init()())
+
+	listener := resources.GatewayListener{Namespace: "default", Gateway: "public", Name: "https", Protocol: "HTTPS", Hostname: "*.example.com"}
+	m = step(t, m, tui.GotoKindMsg{Kind: kube.KindHTTPRoute, Listener: &listener})
+
+	if m.kind != kube.KindHTTPRoute {
+		t.Fatalf("kind = %s, want HTTPRoute", m.kind)
+	}
+	if got := m.filterInput.Value(); got != "" {
+		t.Fatalf("listener scope leaked into the user filter: %q", got)
+	}
+	if got := displayRowNames(m); !equalStrings(got, []string{"api", "shop"}) && !equalStrings(got, []string{"shop", "api"}) {
+		t.Fatalf("routes = %v, want [api shop]", got)
+	}
+	if view := plain(m.Render()); !strings.Contains(view, "gw/public › https") {
+		t.Fatalf("expected the breadcrumb to name the listener:\n%s", view)
+	}
+
+	other := resources.GatewayListener{Namespace: "default", Gateway: "public", Name: "grpc", Protocol: "HTTPS", Hostname: "grpc.internal"}
+	m = step(t, m, tui.GotoKindMsg{Kind: kube.KindHTTPRoute, Listener: &other})
+	view := plain(m.Render())
+	if !strings.Contains(view, "no httproutes attached to gw/public › grpc") {
+		t.Fatalf("expected a scoped empty state, not a namespace-wide claim:\n%s", view)
 	}
 }

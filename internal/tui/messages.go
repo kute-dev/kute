@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/kute-dev/kute/internal/kube"
+	"github.com/kute-dev/kute/internal/resources"
 )
 
 type WindowSizeMsg struct {
@@ -14,14 +15,15 @@ type WindowSizeMsg struct {
 // GotoKindMsg asks the active task to switch kind in place, keeping the
 // current namespace (the jump palette's kind-result Enter, mvp-plan.md
 // Phase 2). The root shell updates Session.Location.Kind on this message
-// (see model.go's Update) before forwarding it to the task. Filter, when
-// non-empty, is applied as the destination kind's live filter query after
-// the switch — 23b's "↵ on a listener filters to attached routes" (routetable
-// jumping into the HTTPRoute list) is the one caller that sets it; every
-// other GotoKindMsg site leaves it empty.
+// (see model.go's Update) before forwarding it to the task. Listener, when
+// set, narrows the destination route list to the routes attached to that
+// Gateway listener — 23b's "↵ on a listener filters to attached routes"
+// (routetable jumping into the HTTPRoute list) is the one caller that sets
+// it. It is a scope, not a filter query: attachment is recorded in a route's
+// status, and no name filter can tell an attached route from another.
 type GotoKindMsg struct {
-	Kind   kube.ResourceKind
-	Filter string
+	Kind     kube.ResourceKind
+	Listener *resources.GatewayListener
 }
 
 // GotoResourceMsg asks the active task to switch to Kind/Namespace (if not
