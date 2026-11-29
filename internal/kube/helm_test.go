@@ -172,11 +172,16 @@ func TestHelmReleaseSecretsForNarrowsBeforeDecode(t *testing.T) {
 	// object-name convention instead.
 	unlabelled := labelled("production", "postgresql", 4)
 	unlabelled.Labels = nil
+	// Release names may contain dots, so "postgresql.v2"'s unlabelled
+	// Secret starts with postgresql's own name prefix.
+	dottedSibling := labelled("production", "postgresql.v2", 1)
+	dottedSibling.Labels = nil
 
 	objs := []runtime.Object{
 		labelled("production", "postgresql", 1),
 		labelled("production", "postgresql", 2),
 		unlabelled,
+		dottedSibling,
 		labelled("production", "redis", 7),
 		labelled("staging", "postgresql", 9),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "tls", Namespace: "production"}},

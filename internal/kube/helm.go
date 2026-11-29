@@ -575,12 +575,29 @@ func HelmReleaseSecretsFor(objs []runtime.Object, namespace, name string) []runt
 			if release != name {
 				continue
 			}
-		} else if !strings.HasPrefix(secret.Name, prefix) {
+		} else if !isHelmRevisionSecretName(secret.Name, prefix) {
 			continue
 		}
 		out = append(out, obj)
 	}
 	return out
+}
+
+// isHelmRevisionSecretName reports whether secretName is prefix followed by
+// nothing but a revision number. A bare prefix test is not enough: release
+// names may contain dots, so release "foo"'s prefix sh.helm.release.v1.foo.v
+// also starts release "foo.v2"'s sh.helm.release.v1.foo.v2.v1.
+func isHelmRevisionSecretName(secretName, prefix string) bool {
+	revision, ok := strings.CutPrefix(secretName, prefix)
+	if !ok || revision == "" {
+		return false
+	}
+	for _, r := range revision {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // HelmReleaseHistory filters all to one release's revisions, newest first —
