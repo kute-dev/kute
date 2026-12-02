@@ -69,6 +69,11 @@ func (m Model) Keybar() tui.Keybar {
 	if m.openLogs != nil {
 		verbGroup = append(verbGroup, verbs.Logs.Hint())
 	}
+	// 'L' follows the CONTAINERS selection: offered only on a container
+	// that has a previous run to read.
+	if m.openPreviousLogs != nil && m.found && m.selectedHasPreviousRun() {
+		verbGroup = append(verbGroup, verbs.PreviousLogs.Hint())
+	}
 	if m.found && len(m.pod.ContainerInfos) > 0 && !verbs.Exec.HiddenWhileOffline(m.conn.Offline()) {
 		verbGroup = append(verbGroup, verbs.Exec.Hint())
 	}

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // TestIsPermissionErrorClassification pins 4b's classification (mvp-plan.md
@@ -49,5 +51,39 @@ func TestStreamPodLogsRequiresNamespace(t *testing.T) {
 	_, err := ClientPodLogStreamer{Client: fake.NewClientset()}.StreamPodLogs(t.Context(), LogStreamRequest{PodName: "api"})
 	if err == nil {
 		t.Fatal("expected an error for an empty namespace")
+	}
+}
+
+// TestStreamPodLogsPrevious pins the request a previous-run read sends: the
+// recorded logs action carries previous=true (and only when asked), never
+// follow — a finished run has nothing more to stream.
+func TestStreamPodLogsPrevious(t *testing.T) {
+	t.Parallel()
+	for _, previous := range []bool{true, false} {
+		client := fake.NewClientset()
+		rc, err := ClientPodLogStreamer{Client: client}.StreamPodLogs(t.Context(), LogStreamRequest{
+			Namespace: "shop", PodName: "api-0", Container: "api", Previous: previous, Timestamps: true,
+		})
+		if err != nil {
+			t.Fatalf("previous=%v: StreamPodLogs: %v", previous, err)
+		}
+		_ = rc.Close()
+		var opts *corev1.PodLogOptions
+		for _, action := range client.Actions() {
+			if action.GetSubresource() != "log" {
+				continue
+			}
+			generic, ok := action.(clienttesting.GenericAction)
+			if !ok {
+				t.Fatalf("logs action is %T, not a GenericAction", action)
+			}
+			opts, _ = generic.GetValue().(*corev1.PodLogOptions)
+		}
+		if opts == nil {
+			t.Fatalf("previous=%v: no pods/log action recorded: %v", previous, client.Actions())
+		}
+		if opts.Previous != previous || opts.Follow || opts.Container != "api" {
+			t.Errorf("previous=%v: recorded options %+v", previous, *opts)
+		}
 	}
 }

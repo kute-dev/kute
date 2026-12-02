@@ -117,20 +117,23 @@ type SiblingRef struct {
 // [/] can move to the next/prev pod without leaving detail (docs/design
 // README.md §5a).
 type Config struct {
-	Session      *tui.Session
-	Lister       resources.RawLister
-	Metrics      MetricsReader
-	Events       EventsReader
-	CrashLogs    CrashLogReader // nil: the termination banner shows no log tail
-	Mutator      kube.Mutator
-	OpenLogs     OpenLogsFunc
-	OpenYAML     OpenYAMLFunc
-	OpenEvents   OpenEventsFunc
-	OpenTimeline OpenTimelineFunc
-	OpenExec     OpenExecFunc
-	OpenDebug    OpenDebugFunc
-	Shells       ShellDetector
-	OpenForward  OpenForwardFunc
+	Session   *tui.Session
+	Lister    resources.RawLister
+	Metrics   MetricsReader
+	Events    EventsReader
+	CrashLogs CrashLogReader // nil: the termination banner shows no log tail
+	Mutator   kube.Mutator
+	OpenLogs  OpenLogsFunc
+	// OpenPreviousLogs is OpenLogs opened on the container's previous
+	// terminated run ('L'); nil hides the verb.
+	OpenPreviousLogs OpenLogsFunc
+	OpenYAML         OpenYAMLFunc
+	OpenEvents       OpenEventsFunc
+	OpenTimeline     OpenTimelineFunc
+	OpenExec         OpenExecFunc
+	OpenDebug        OpenDebugFunc
+	Shells           ShellDetector
+	OpenForward      OpenForwardFunc
 	// OpenSecretData/OpenConfigMapData open a Secret/ConfigMap RELATED
 	// entry on its Data view; nil falls back to the goto jump every other
 	// RELATED entry uses.
@@ -153,26 +156,27 @@ type Config struct {
 type Model struct {
 	width, height int
 
-	session      *tui.Session
-	lister       resources.RawLister
-	metrics      MetricsReader
-	events       EventsReader
-	crashLogs    CrashLogReader
-	mutator      kube.Mutator
-	actions      actions.Controller
-	openLogs     OpenLogsFunc
-	openYAML     OpenYAMLFunc
-	openEvents   OpenEventsFunc
-	openTimeline OpenTimelineFunc
-	openExec     OpenExecFunc
-	openDebug    OpenDebugFunc
-	shells       ShellDetector
-	openForward  OpenForwardFunc
-	openSecret   OpenSecretDataFunc
-	openConfig   OpenConfigMapDataFunc
-	openFlux     OpenFluxDetailFunc
-	timeout      time.Duration
-	demo         bool
+	session          *tui.Session
+	lister           resources.RawLister
+	metrics          MetricsReader
+	events           EventsReader
+	crashLogs        CrashLogReader
+	mutator          kube.Mutator
+	actions          actions.Controller
+	openLogs         OpenLogsFunc
+	openPreviousLogs OpenLogsFunc
+	openYAML         OpenYAMLFunc
+	openEvents       OpenEventsFunc
+	openTimeline     OpenTimelineFunc
+	openExec         OpenExecFunc
+	openDebug        OpenDebugFunc
+	shells           ShellDetector
+	openForward      OpenForwardFunc
+	openSecret       OpenSecretDataFunc
+	openConfig       OpenConfigMapDataFunc
+	openFlux         OpenFluxDetailFunc
+	timeout          time.Duration
+	demo             bool
 	// execFeedback carries a non-zero directly-run kubectl-exec exit's
 	// message (single-container pods exec straight from poddetail without
 	// pushing execpicker) — mirrors browse.Model's own execFeedback field.
@@ -333,36 +337,37 @@ func New(cfg Config) Model {
 		feedback = "no cluster connection"
 	}
 	return Model{
-		width:        tui.DefaultWidth,
-		height:       tui.DefaultHeight,
-		session:      cfg.Session,
-		lister:       cfg.Lister,
-		metrics:      cfg.Metrics,
-		events:       cfg.Events,
-		crashLogs:    cfg.CrashLogs,
-		mutator:      cfg.Mutator,
-		actions:      actions.New(cfg.Mutator),
-		openLogs:     cfg.OpenLogs,
-		openYAML:     cfg.OpenYAML,
-		openEvents:   cfg.OpenEvents,
-		openTimeline: cfg.OpenTimeline,
-		openExec:     cfg.OpenExec,
-		openDebug:    cfg.OpenDebug,
-		shells:       cfg.Shells,
-		openForward:  cfg.OpenForward,
-		openSecret:   cfg.OpenSecretData,
-		openConfig:   cfg.OpenConfigMapData,
-		openFlux:     cfg.OpenFluxDetail,
-		timeout:      cfg.LoadTimeout,
-		demo:         cfg.Demo,
-		namespace:    cfg.Namespace,
-		name:         cfg.Name,
-		siblings:     cfg.Siblings,
-		siblingIndex: cfg.SiblingIndex,
-		metricsEpoch: 1,
-		state:        state,
-		feedback:     feedback,
-		spinner:      components.NewSpinner(),
+		width:            tui.DefaultWidth,
+		height:           tui.DefaultHeight,
+		session:          cfg.Session,
+		lister:           cfg.Lister,
+		metrics:          cfg.Metrics,
+		events:           cfg.Events,
+		crashLogs:        cfg.CrashLogs,
+		mutator:          cfg.Mutator,
+		actions:          actions.New(cfg.Mutator),
+		openLogs:         cfg.OpenLogs,
+		openPreviousLogs: cfg.OpenPreviousLogs,
+		openYAML:         cfg.OpenYAML,
+		openEvents:       cfg.OpenEvents,
+		openTimeline:     cfg.OpenTimeline,
+		openExec:         cfg.OpenExec,
+		openDebug:        cfg.OpenDebug,
+		shells:           cfg.Shells,
+		openForward:      cfg.OpenForward,
+		openSecret:       cfg.OpenSecretData,
+		openConfig:       cfg.OpenConfigMapData,
+		openFlux:         cfg.OpenFluxDetail,
+		timeout:          cfg.LoadTimeout,
+		demo:             cfg.Demo,
+		namespace:        cfg.Namespace,
+		name:             cfg.Name,
+		siblings:         cfg.Siblings,
+		siblingIndex:     cfg.SiblingIndex,
+		metricsEpoch:     1,
+		state:            state,
+		feedback:         feedback,
+		spinner:          components.NewSpinner(),
 	}
 }
 

@@ -109,7 +109,9 @@ func (m *Model) beginStream(state StreamState) tea.Cmd {
 	m.lastRate = 0
 
 	streamID := m.streamID
-	if m.lister == nil {
+	// A previous run is finished whatever the container is doing now, so
+	// there's no start to wait for: read it straight away.
+	if m.lister == nil || m.previous {
 		return m.connect(streamID)
 	}
 	return m.checkContainerCmd(streamID)
@@ -268,7 +270,7 @@ func (m Model) runStream(ctx context.Context, streamID int, ch chan<- tea.Msg) {
 		case ch <- streamEmptyMsg{streamID: streamID}:
 		}
 	}
-	err := m.streamContainer(ctx, container, onEmpty, func(entry LogEntry) bool {
+	emit := func(entry LogEntry) bool {
 		count++
 		select {
 		case <-ctx.Done():
@@ -276,8 +278,21 @@ func (m Model) runStream(ctx context.Context, streamID int, ch chan<- tea.Msg) {
 		case ch <- logLineMsg{streamID: streamID, entry: entry}:
 			return true
 		}
-	})
+	}
+	var err error
+	if m.previous {
+		err = m.readPreviousRun(ctx, container, emit)
+	} else {
+		err = m.streamContainer(ctx, container, onEmpty, emit)
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
+		if m.previous {
+			// Usually the kubelet's own "previous terminated container …
+			// not found": the run is gone (the container restarted again,
+			// or was recreated). Its text is the explanation, verbatim.
+			ch <- streamErrorMsg{streamID: streamID, err: fmt.Errorf("read previous run of %s: %w", m.scope(), err)}
+			return
+		}
 		if kube.IsContainerNotStartedError(err) {
 			// The race window beginStream's pre-check can't fully close:
 			// the container flipped back to waiting between that check and
@@ -460,6 +475,43 @@ func (m Model) streamContainer(ctx context.Context, container string, onEmpty fu
 		case <-time.After(reconnectDelay):
 		}
 	}
+}
+
+// readPreviousRun reads container's previous terminated run once — the
+// `kubectl logs --previous` request. It never follows (the run is over) and
+// takes no since-window (the run may have ended long before it); the tail
+// is the buffer's own capacity, so nothing read is evicted on arrival.
+func (m Model) readPreviousRun(ctx context.Context, container string, emit func(LogEntry) bool) error {
+	tail := int64(m.buffer.MaxEntries)
+	if tail <= 0 {
+		tail = DefaultMaxEntries
+	}
+	reader, err := m.streamer.StreamPodLogs(ctx, kube.LogStreamRequest{
+		Namespace:  m.pod.Namespace,
+		PodName:    m.pod.Name,
+		Container:  container,
+		Timestamps: true,
+		TailLines:  tail,
+		Previous:   true,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+	var unretrievable string
+	scanErr := kube.ScanLogLines(ctx, reader, func(line string) bool {
+		ts, msg := splitTimestamp(line)
+		if isUnretrievableLogsLine(msg) {
+			// The same 200-OK error body streamContainer guards against.
+			unretrievable = msg
+			return false
+		}
+		return emit(LogEntry{Container: container, Timestamp: ts, Message: msg, Severity: parseSeverity(msg)})
+	})
+	if unretrievable != "" {
+		return errors.New(unretrievable)
+	}
+	return scanErr
 }
 
 // waitForContainerRestart polls container's live restart count (via lister)

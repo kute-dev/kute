@@ -54,7 +54,10 @@ var (
 type Cluster struct {
 	mu      sync.Mutex
 	objects map[kube.ResourceKind][]runtime.Object
-	logs    map[string][]string // "namespace/pod" or "namespace/pod/container" -> lines to stream
+	// logs maps "namespace/pod" or "namespace/pod/container" to the lines
+	// StreamPodLogs replays; a "previous:" prefix on the key holds a
+	// container's previous terminated run (SeedPreviousLogs).
+	logs map[string][]string
 
 	// discovered is the fake counterpart of kube.Cluster's own discovery
 	// cache (discovery.go/dynamic.go) — seeded directly via SeedDiscovered
@@ -198,6 +201,19 @@ func (c *Cluster) SeedContainerLogs(namespace, pod, container string, lines []st
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.logs[namespace+"/"+pod+"/"+container] = lines
+}
+
+// previousLogsPrefix keys a container's previous terminated run in c.logs.
+const previousLogsPrefix = "previous:"
+
+// SeedPreviousLogs registers the lines a Previous StreamPodLogs request
+// replays for one container of namespace/pod — its last terminated run.
+// A container with none seeded answers a Previous request the way the
+// kubelet does once that run is gone: an error, not an empty body.
+func (c *Cluster) SeedPreviousLogs(namespace, pod, container string, lines []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.logs[previousLogsPrefix+namespace+"/"+pod+"/"+container] = lines
 }
 
 // --- resources.RawLister ---
@@ -1494,11 +1510,24 @@ func (c *Cluster) NodeMetrics(_ context.Context) (map[string]kube.NodeMetric, er
 // history read followed by a follow shows each line once.
 func (c *Cluster) StreamPodLogs(ctx context.Context, req kube.LogStreamRequest) (io.ReadCloser, error) {
 	c.mu.Lock()
-	lines, ok := c.logs[req.Namespace+"/"+req.PodName+"/"+req.Container]
-	if !ok {
-		lines = c.logs[req.Namespace+"/"+req.PodName]
+	var lines []string
+	if req.Previous {
+		previous, ok := c.logs[previousLogsPrefix+req.Namespace+"/"+req.PodName+"/"+req.Container]
+		c.mu.Unlock()
+		if !ok {
+			// The kubelet's own wording, which surfaces as a BadRequest.
+			return nil, fmt.Errorf("previous terminated container %q in pod %q not found", req.Container, req.PodName)
+		}
+		lines = previous
+		req.Follow = false // a finished run has nothing more to stream
+	} else {
+		var ok bool
+		lines, ok = c.logs[req.Namespace+"/"+req.PodName+"/"+req.Container]
+		if !ok {
+			lines = c.logs[req.Namespace+"/"+req.PodName]
+		}
+		c.mu.Unlock()
 	}
-	c.mu.Unlock()
 	if req.SinceSeconds > 0 {
 		cutoff := time.Now().Add(-time.Duration(req.SinceSeconds) * time.Second)
 		kept := make([]string, 0, len(lines))

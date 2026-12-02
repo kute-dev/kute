@@ -22,6 +22,13 @@ type LogStreamRequest struct {
 	// SinceSeconds limits the stream to lines newer than this many seconds
 	// ago (5b's "since 15m" toolbar cycle); 0 means no lower bound.
 	SinceSeconds int64
+	// Previous reads the container's previous terminated run instead of
+	// the current one (`kubectl logs --previous`). The kubelet keeps only
+	// that one run, until the container restarts again; once it's gone the
+	// request fails with the server's own "previous terminated container …
+	// not found" error. Never combined with Follow: a finished run has
+	// nothing more to say.
+	Previous bool
 }
 
 type PodLogStreamer interface {
@@ -44,6 +51,7 @@ func (s ClientPodLogStreamer) StreamPodLogs(ctx context.Context, req LogStreamRe
 		Container:  req.Container,
 		Follow:     req.Follow,
 		Timestamps: req.Timestamps,
+		Previous:   req.Previous,
 	}
 	if req.TailLines > 0 {
 		options.TailLines = &req.TailLines

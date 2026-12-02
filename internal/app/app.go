@@ -717,7 +717,7 @@ func buildBrowseTask(cfg Config, sess *tui.Session, cluster *kube.Cluster) *brow
 	openNodeDebug := openNodeDebugFunc(sess, cluster, false)
 	openExec := openExecFunc(sess, kubectlShellDetector{cluster: cluster}, openExecDebug, false)
 	openForward := openForwardFunc(sess, lister, cluster)
-	openPodDetail := openPodDetailFunc(sess, cluster, openLogs, openYAML, openExec, openForward, kubectlShellDetector{cluster: cluster}, openDebug, false)
+	openPodDetail := openPodDetailFunc(sess, cluster, openLogs, openPreviousLogsFunc(sess, cluster, streamer), openYAML, openExec, openForward, kubectlShellDetector{cluster: cluster}, openDebug, false)
 	openNodeDetail := openNodeDetailFunc(sess, cluster, openPodDetail, openLogs, openYAML, openExec, openDebug, openForward, openNodeDebug)
 	openEvents := openEventsFunc(sess, cluster, openYAML)
 	openTimeline := openTimelineFunc(sess, cluster, openEvents)
@@ -811,7 +811,7 @@ func buildDemoBrowseTask(sess *tui.Session, demoCluster *fake.Cluster, clusterNa
 	openNodeDebug := openNodeDebugFunc(sess, demoCluster, true)
 	openExec := openExecFunc(sess, demoCluster, openExecDebug, true)
 	openForward := openForwardFuncDemo(sess, lister, sess.Forwards, demoCluster)
-	openPodDetail := openPodDetailFunc(sess, demoCluster, openLogs, openYAML, openExec, openForward, demoCluster, openDebug, true)
+	openPodDetail := openPodDetailFunc(sess, demoCluster, openLogs, openPreviousLogsFunc(sess, demoCluster, demoCluster), openYAML, openExec, openForward, demoCluster, openDebug, true)
 	openNodeDetail := openNodeDetailFunc(sess, demoCluster, openPodDetail, openLogs, openYAML, openExec, openDebug, openForward, openNodeDebug)
 	openEvents := openEventsFunc(sess, demoCluster, openYAML)
 	openTimeline := openTimelineFunc(sess, demoCluster, openEvents)
@@ -1066,7 +1066,7 @@ func openNodeDetailFunc(sess *tui.Session, active seams, openPodDetail browse.Op
 // the same seams active already satisfies for browse/nodedetail. shells/
 // openDebug wire §41a/§41b/§41c's shell pre-check (debug.go). The pushed
 // debug panel owns the authoritative access review and who-can handoff.
-func openPodDetailFunc(sess *tui.Session, active seams, openLogs browse.OpenLogsFunc, openYAML browse.OpenYAMLFunc, openExec func(namespace, name string, containers []kube.ContainerInfo, probed map[string][]string, width, height int) (tea.Model, tea.Cmd), openForward browse.OpenForwardFunc, shells poddetail.ShellDetector, openDebug func(namespace, name string, containers []kube.ContainerInfo, podPhase string, waiting bool, width, height int) (tea.Model, tea.Cmd), demo bool) browse.OpenPodDetailFunc {
+func openPodDetailFunc(sess *tui.Session, active seams, openLogs, openPreviousLogs browse.OpenLogsFunc, openYAML browse.OpenYAMLFunc, openExec func(namespace, name string, containers []kube.ContainerInfo, probed map[string][]string, width, height int) (tea.Model, tea.Cmd), openForward browse.OpenForwardFunc, shells poddetail.ShellDetector, openDebug func(namespace, name string, containers []kube.ContainerInfo, podPhase string, waiting bool, width, height int) (tea.Model, tea.Cmd), demo bool) browse.OpenPodDetailFunc {
 	openObjectEvents := openObjectEventsFunc(sess, active, openYAML)
 	openObjectTimeline := openObjectTimelineFunc(sess, active, openObjectEvents)
 	return func(pod kube.Pod, siblings []browse.PodSiblingRef, index int, width, height int) (tea.Model, tea.Cmd) {
@@ -1075,20 +1075,21 @@ func openPodDetailFunc(sess *tui.Session, active seams, openLogs browse.OpenLogs
 			refs[i] = poddetail.SiblingRef{Namespace: s.Namespace, Name: s.Name}
 		}
 		pd := poddetail.New(poddetail.Config{
-			Session:      sess,
-			Lister:       active,
-			Metrics:      active,
-			Events:       active,
-			CrashLogs:    active,
-			Shells:       shells,
-			OpenDebug:    poddetail.OpenDebugFunc(openDebug),
-			Mutator:      active,
-			OpenLogs:     poddetail.OpenLogsFunc(openLogs),
-			OpenYAML:     poddetail.OpenYAMLFunc(openYAML),
-			OpenEvents:   poddetail.OpenEventsFunc(openObjectEvents),
-			OpenTimeline: poddetail.OpenTimelineFunc(openObjectTimeline),
-			OpenExec:     poddetail.OpenExecFunc(openExec),
-			OpenForward:  poddetail.OpenForwardFunc(openForward),
+			Session:          sess,
+			Lister:           active,
+			Metrics:          active,
+			Events:           active,
+			CrashLogs:        active,
+			Shells:           shells,
+			OpenDebug:        poddetail.OpenDebugFunc(openDebug),
+			Mutator:          active,
+			OpenLogs:         poddetail.OpenLogsFunc(openLogs),
+			OpenPreviousLogs: poddetail.OpenLogsFunc(openPreviousLogs),
+			OpenYAML:         poddetail.OpenYAMLFunc(openYAML),
+			OpenEvents:       poddetail.OpenEventsFunc(openObjectEvents),
+			OpenTimeline:     poddetail.OpenTimelineFunc(openObjectTimeline),
+			OpenExec:         poddetail.OpenExecFunc(openExec),
+			OpenForward:      poddetail.OpenForwardFunc(openForward),
 			// RELATED's Secret/ConfigMap entries land on their Data views.
 			OpenSecretData:    poddetail.OpenSecretDataFunc(openSecretDataFunc(sess, active)),
 			OpenConfigMapData: poddetail.OpenConfigMapDataFunc(openConfigMapDataFunc(sess, active)),
@@ -1760,6 +1761,16 @@ func (s liveClusterLogStreamer) StreamPodLogs(ctx context.Context, req kube.LogS
 }
 
 func openLogsFunc(sess *tui.Session, lister resources.RawLister, streamer kube.PodLogStreamer) browse.OpenLogsFunc {
+	return openLogsWith(sess, lister, streamer, podlogs.FromPod)
+}
+
+// openPreviousLogsFunc is openLogsFunc opened on the container's previous
+// terminated run (5a's 'L').
+func openPreviousLogsFunc(sess *tui.Session, lister resources.RawLister, streamer kube.PodLogStreamer) browse.OpenLogsFunc {
+	return openLogsWith(sess, lister, streamer, podlogs.FromPodPrevious)
+}
+
+func openLogsWith(sess *tui.Session, lister resources.RawLister, streamer kube.PodLogStreamer, build func(*tui.Session, resources.RawLister, kube.Pod, string, kube.PodLogStreamer) podlogs.Model) browse.OpenLogsFunc {
 	return func(pod kube.Pod, container string, width, height int) (tea.Model, tea.Cmd) {
 		// Read the session at call time, never a value captured at startup:
 		// after a context switch that would name, and fall back to, the
@@ -1770,7 +1781,7 @@ func openLogsFunc(sess *tui.Session, lister resources.RawLister, streamer kube.P
 		if pod.Namespace == "" {
 			pod.Namespace = sess.Location.Namespace
 		}
-		logs := podlogs.FromPod(sess, lister, pod, container, streamer)
+		logs := build(sess, lister, pod, container, streamer)
 		logs.SetSize(width, height)
 		return &logs, logs.Start()
 	}

@@ -410,9 +410,11 @@ func NewDemo() *Cluster {
 		apiLogAt(2*time.Minute) + " INF scraping api:8080/metrics every 15s",
 	})
 
-	c.SeedLogs("default", "worker-0", []string{
-		// The crashed run's own last words — what 5a's last-termination
-		// banner tails through TerminatedLogTail.
+	// worker-0 is waiting in CrashLoopBackOff after an exit 1, so the kubelet
+	// serves its crashed run for both a plain and a previous logs read: the
+	// same lines back 5a's banner tail (TerminatedLogTail), 5b's stream, and
+	// 5a's L / 5b's p previous-run view.
+	workerCrash := []string{
 		"2024-01-01T00:00:00Z INF starting worker queue=jobs concurrency=4",
 		"2024-01-01T00:00:01Z INF connecting to redis at redis.default.svc:6379",
 		"2024-01-01T00:00:04Z WRN redis dial failed, retrying attempt=3",
@@ -420,7 +422,9 @@ func NewDemo() *Cluster {
 		"goroutine 1 [running]:",
 		"main.mustConnect(...)",
 		"\t/src/cmd/worker/main.go:48 +0x1c4",
-	})
+	}
+	c.SeedLogs("default", "worker-0", workerCrash)
+	c.SeedPreviousLogs("default", "worker-0", "app", workerCrash)
 
 	demoRBACFixtures(c, age)
 	demoCertManagerFixtures(c, age, future)

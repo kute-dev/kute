@@ -712,6 +712,31 @@ func TestStreamPodLogsReplaysSeededLines(t *testing.T) {
 	}
 }
 
+// A Previous request reads the seeded previous run — never the current
+// lines — and with none seeded fails the way the kubelet does, rather than
+// returning an empty body.
+func TestStreamPodLogsPreviousRun(t *testing.T) {
+	t.Parallel()
+	c := New("default", "dev")
+	c.SeedContainerLogs("default", "api", "app", []string{"current run"})
+	c.SeedPreviousLogs("default", "api", "app", []string{"crashed run"})
+
+	rc, err := c.StreamPodLogs(t.Context(), kube.LogStreamRequest{Namespace: "default", PodName: "api", Container: "app", Previous: true, Follow: true})
+	if err != nil {
+		t.Fatalf("StreamPodLogs previous: %v", err)
+	}
+	got, err := io.ReadAll(rc) // returns: a finished run never follows
+	_ = rc.Close()
+	if err != nil || string(got) != "crashed run\n" {
+		t.Fatalf("previous run = %q, %v; want the seeded crashed run", got, err)
+	}
+
+	_, err = c.StreamPodLogs(t.Context(), kube.LogStreamRequest{Namespace: "default", PodName: "api", Container: "sidecar", Previous: true})
+	if err == nil || !strings.Contains(err.Error(), `previous terminated container "sidecar"`) {
+		t.Fatalf("unseeded previous run err = %v, want the kubelet's not-found error", err)
+	}
+}
+
 func TestSetConnStateEmitsOnChannel(t *testing.T) {
 	t.Parallel()
 	c := New("default", "dev")

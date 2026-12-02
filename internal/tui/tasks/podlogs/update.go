@@ -87,6 +87,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.stream = StreamEmpty
 		m.feedback = fmt.Sprintf("No logs found for %s.", m.scope())
+		if m.previous {
+			container, _ := m.activeContainer()
+			m.feedback = fmt.Sprintf("The previous run of %s logged nothing.", container)
+		}
 		// The stream keeps following past an empty history (streamContainer),
 		// so a first line logged later still arrives.
 		return m, m.nextStreamCmd()
@@ -174,9 +178,28 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.view.Timestamps = !m.view.Timestamps
 	case verbs.LogCycleContainer.Key:
 		m.cycleContainer()
+		if m.previous && !m.hasPreviousRun() {
+			// The next container never crashed: show its current run
+			// rather than a guaranteed "not found".
+			m.previous = false
+		}
 		return m, m.beginStream(StreamReconnecting)
 	case verbs.LogCycleSince.Key:
+		if m.previous {
+			// A finished run is read whole; a since-window measured from
+			// now would only hide it.
+			break
+		}
 		m.cycleSince()
+		return m, m.beginStream(StreamReconnecting)
+	case verbs.LogPreviousRun.Key:
+		if !m.previous && !m.hasPreviousRun() {
+			break // the keybar doesn't offer it: nothing to switch to
+		}
+		m.previous = !m.previous
+		// Both directions land on the newest line: the crash at the end of
+		// the previous run, or the live tail of the current one.
+		m.view.AutoScroll = true
 		return m, m.beginStream(StreamReconnecting)
 	case verbs.LogNextWarning.Key:
 		m.jumpSeverity(SeverityWarn)

@@ -7,6 +7,7 @@ package podlogs
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -33,6 +34,11 @@ type SelectedPod struct {
 	Name       string
 	Containers []string
 	Restarts   int32
+	// PreviousRuns names the containers that have a previous terminated run
+	// the kubelet can still serve (kube.ContainerInfo.HasPreviousInstance)
+	// when the screen opened — what gates 'p'. A container that restarts
+	// while the screen is open joins it from its restart boundary.
+	PreviousRuns map[string]bool
 }
 
 // sinceOption is one entry in the 's' since-window cycle.
@@ -120,8 +126,11 @@ type Config struct {
 	// name that isn't in Pod.Containers (stale selection, race with a pod
 	// update) falls back the same way rather than erroring.
 	InitialContainer string
-	MaxEntries       int
-	TailLines        int64
+	// Previous opens the screen on the container's previous terminated run
+	// rather than its current one (5a's 'L').
+	Previous   bool
+	MaxEntries int
+	TailLines  int64
 }
 
 type Model struct {
@@ -145,10 +154,14 @@ type Model struct {
 	// shown are the last crash, and the status line says so. Cleared by
 	// beginStream.
 	crashLoopReason string
-	feedback        string
-	streamer        kube.PodLogStreamer
-	tailLines       int64
-	conn            kube.ConnState
+	// previous is the previous-run mode ('p', or opened by 5a's 'L'): one
+	// finished read of the container's last terminated run — no follow, no
+	// since-window, no restart wait.
+	previous  bool
+	feedback  string
+	streamer  kube.PodLogStreamer
+	tailLines int64
+	conn      kube.ConnState
 
 	streamCancel context.CancelFunc
 	streamCh     chan tea.Msg
@@ -185,6 +198,13 @@ func New(cfg Config) Model {
 		cfg.TailLines = DefaultTailLines
 	}
 
+	// The screen owns its copy: a restart boundary adds to it, and the
+	// caller's map must not see that.
+	cfg.Pod.PreviousRuns = maps.Clone(cfg.Pod.PreviousRuns)
+	if cfg.Pod.PreviousRuns == nil {
+		cfg.Pod.PreviousRuns = map[string]bool{}
+	}
+
 	containerIdx := 0
 	for i, name := range cfg.Pod.Containers {
 		if name == cfg.InitialContainer {
@@ -211,6 +231,7 @@ func New(cfg Config) Model {
 		feedback:  "Loading logs...",
 		streamer:  cfg.Streamer,
 		tailLines: cfg.TailLines,
+		previous:  cfg.Previous,
 		sinceIdx:  defaultSinceIndex,
 		spinner:   components.NewSpinner(),
 	}
@@ -223,19 +244,53 @@ func New(cfg Config) Model {
 // is the container to start streaming (poddetail's CONTAINERS grid
 // selection) — empty falls back to index 0.
 func FromPod(session *tui.Session, lister resources.RawLister, pod kube.Pod, initialContainer string, streamer kube.PodLogStreamer) Model {
-	return New(Config{
+	return New(podConfig(session, lister, pod, initialContainer, streamer))
+}
+
+// FromPodPrevious is FromPod opened on initialContainer's previous
+// terminated run (5a's 'L').
+func FromPodPrevious(session *tui.Session, lister resources.RawLister, pod kube.Pod, initialContainer string, streamer kube.PodLogStreamer) Model {
+	cfg := podConfig(session, lister, pod, initialContainer, streamer)
+	cfg.Previous = true
+	return New(cfg)
+}
+
+func podConfig(session *tui.Session, lister resources.RawLister, pod kube.Pod, initialContainer string, streamer kube.PodLogStreamer) Config {
+	return Config{
 		Session: session,
 		Lister:  lister,
 		Pod: SelectedPod{
-			Context:    pod.Context,
-			Namespace:  pod.Namespace,
-			Name:       pod.Name,
-			Containers: logContainerNames(pod),
-			Restarts:   pod.Restarts,
+			Context:      pod.Context,
+			Namespace:    pod.Namespace,
+			Name:         pod.Name,
+			Containers:   logContainerNames(pod),
+			Restarts:     pod.Restarts,
+			PreviousRuns: previousRuns(pod),
 		},
 		InitialContainer: initialContainer,
 		Streamer:         streamer,
-	})
+	}
+}
+
+// previousRuns is the set of pod's containers with a readable previous
+// run. Ephemeral containers never restart, so they never have one.
+func previousRuns(pod kube.Pod) map[string]bool {
+	out := map[string]bool{}
+	for _, infos := range [][]kube.ContainerInfo{pod.ContainerInfos, pod.InitContainerInfos} {
+		for _, info := range infos {
+			if info.HasPreviousInstance {
+				out[info.Name] = true
+			}
+		}
+	}
+	return out
+}
+
+// hasPreviousRun reports whether the active container has a previous run
+// to switch to.
+func (m Model) hasPreviousRun() bool {
+	container, ok := m.activeContainer()
+	return ok && m.pod.PreviousRuns[container]
 }
 
 func logContainerNames(pod kube.Pod) []string {
@@ -461,6 +516,14 @@ func (m *Model) appendEntry(entry LogEntry) {
 
 	m.buffer.Append(entry)
 	m.pushRowIndex(addedRows, entry.Severity)
+	if entry.Boundary {
+		// The container restarted while on screen, so the run before this
+		// boundary is now its previous one — 'p' can read it.
+		if m.pod.PreviousRuns == nil {
+			m.pod.PreviousRuns = map[string]bool{}
+		}
+		m.pod.PreviousRuns[entry.Container] = true
+	}
 	m.linesSinceTick++
 	if m.stream != StreamError {
 		m.stream = StreamStreaming

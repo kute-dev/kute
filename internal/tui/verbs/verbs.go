@@ -128,7 +128,11 @@ var (
 	// one-level-of-indirection Timeline's object-scoped 't' already does for
 	// a non-Pod kind.
 	Logs = Verb{ID: "logs", Key: "l", Label: "logs", Kinds: []kube.ResourceKind{kube.KindPod, kube.KindCronJob}}
-	YAML = Verb{ID: "yaml", Key: "y", Label: "yaml"}
+	// PreviousLogs is 5a's 'L': the selected container's previous
+	// terminated run (`kubectl logs --previous`) — the crash a restarted,
+	// Running container no longer shows under 'l'.
+	PreviousLogs = Verb{ID: "previous-logs", Key: "L", Label: "previous logs", Kinds: []kube.ResourceKind{kube.KindPod}}
+	YAML         = Verb{ID: "yaml", Key: "y", Label: "yaml"}
 	// Exec is 'x' on a pod — an interactive shell inside a container, handed
 	// off to a kubectl subprocess (kube.ExecSpec over tea.ExecProcess) rather
 	// than routed through kube.Mutator, hence TierNone: there's no confirm
@@ -245,6 +249,12 @@ var (
 	LogCycleSince     = Verb{ID: "log-cycle-since", Key: "s", Label: "since"}
 	LogCycleContainer = Verb{ID: "log-cycle-container", Key: "tab", Label: "cycle container"}
 	LogCopyView       = Verb{ID: "log-copy-view", Key: "Y", Label: "copy view"}
+	// LogPreviousRun/LogCurrentRun share 'p' the way LogPause/LogFollow
+	// share space: it switches the viewer between the container's current
+	// run and its previous terminated one, and the keybar names the run the
+	// press goes to.
+	LogPreviousRun = Verb{ID: "log-previous-run", Key: "p", Label: "previous run"}
+	LogCurrentRun  = Verb{ID: "log-current-run", Key: "p", Label: "current run"}
 )
 
 // Shared navigation vocabulary — the keys every screen means the same way
@@ -776,11 +786,11 @@ func ConfirmPrompt(question string) string {
 // All is every registered verb, for the help overlay's fixed SCOPE/GLOBAL
 // columns and for ByID lookups.
 var All = append([]Verb{
-	Goto, Filter, Open, Logs, YAML, Exec, NodeDebug, NodeDebugDetail, PodDebug, DebugCleanup, Edit, Events,
+	Goto, Filter, Open, Logs, PreviousLogs, YAML, Exec, NodeDebug, NodeDebugDetail, PodDebug, DebugCleanup, Edit, Events,
 	Namespace, Context, AllNamespaces, JumpNamespace, ToggleGroup, PageUp, PageDown, Help, Retry, WhoCan,
 	HelmValues, EnvMounts, HelmHistory, HelmPods, Timeline, Mark, MarkAll,
 	LogPause, LogFollow, LogNextWarning, LogNextError, LogToggleWrap, LogToggleTime,
-	LogCycleSince, LogCycleContainer, LogCopyView,
+	LogCycleSince, LogCycleContainer, LogCopyView, LogPreviousRun, LogCurrentRun,
 	FluxReconcile, FluxSuspend, FluxSource,
 	ArgoRefresh, ArgoSync, ArgoURL,
 	CertRenew,

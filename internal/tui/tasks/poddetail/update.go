@@ -291,6 +291,10 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if task, cmd, ok := m.openSelectedLogs(); ok {
 			return task, cmd
 		}
+	case verbs.PreviousLogs.Key:
+		if task, cmd, ok := m.openSelectedPreviousLogs(); ok {
+			return task, cmd
+		}
 	case "enter":
 		// §41e: re-attach to an already-created ephemeral container —
 		// kubectl attach reconnects to the shell kubectl debug started
@@ -523,6 +527,29 @@ func (m Model) openSelectedLogs() (tea.Model, tea.Cmd, bool) {
 	}
 	task, cmd := m.openLogs(m.pod, m.selectedContainerName(), m.width, m.height)
 	return task, cmd, task != nil
+}
+
+// openSelectedPreviousLogs pushes 5b on the selected container's previous
+// terminated run — only when it has one (see selectedHasPreviousRun).
+func (m Model) openSelectedPreviousLogs() (tea.Model, tea.Cmd, bool) {
+	if m.openPreviousLogs == nil || !m.found || !m.selectedHasPreviousRun() {
+		return nil, nil, false
+	}
+	task, cmd := m.openPreviousLogs(m.pod, m.selectedContainerName(), m.width, m.height)
+	return task, cmd, task != nil
+}
+
+// selectedHasPreviousRun reports whether the selected CONTAINERS/INIT row
+// has a previous terminated run the kubelet can still serve. Ephemeral
+// containers never restart, so they never do.
+func (m Model) selectedHasPreviousRun() bool {
+	if m.selectedContainer < len(m.pod.ContainerInfos) {
+		return m.pod.ContainerInfos[m.selectedContainer].HasPreviousInstance
+	}
+	if init, ok := m.selectedInitContainer(); ok {
+		return init.HasPreviousInstance
+	}
+	return false
 }
 
 // selectedContainerName is the name behind the combined CONTAINERS/INIT/

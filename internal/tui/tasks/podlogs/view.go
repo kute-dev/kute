@@ -10,6 +10,7 @@ import (
 
 	"github.com/kute-dev/kute/internal/tui"
 	"github.com/kute-dev/kute/internal/tui/components"
+	"github.com/kute-dev/kute/internal/tui/verbs"
 )
 
 func (m Model) View() tea.View { return tea.NewView(m.Render()) }
@@ -54,6 +55,9 @@ func (m Model) Header() tui.HeaderState {
 		conn = tui.ConnBadge{Text: tui.GlyphFailed + " error", Style: lipgloss.NewStyle().Foreground(theme.Bad)}
 	case m.stream == StreamWaitingForContainer:
 		conn = tui.ConnBadge{Text: tui.GlyphPending + " starting", Style: lipgloss.NewStyle().Foreground(theme.Warn)}
+	case m.previous:
+		// Not live, and not "paused" either — a finished run.
+		conn = tui.ConnBadge{Text: "previous run", Style: lipgloss.NewStyle().Foreground(theme.Warn)}
 	case !m.view.AutoScroll:
 		conn = tui.ConnBadge{Text: "⏸ paused", Style: dim}
 	}
@@ -95,6 +99,11 @@ func (m Model) loadingStripLine(width int) string {
 	left := lipgloss.NewStyle().Foreground(theme.Warn).Render(m.spinner.View()) + " " +
 		dim.Render("loading logs for "+container+"…")
 	right := faint.Render("history loads before follow starts")
+	if m.previous {
+		left = lipgloss.NewStyle().Foreground(theme.Warn).Render(m.spinner.View()) + " " +
+			dim.Render("loading the previous run of "+container+"…")
+		right = faint.Render("the run that ended before the current one")
+	}
 	return insetStripLine(padBetween(left, right, stripInnerWidth(width)), width)
 }
 
@@ -121,12 +130,21 @@ func (m Model) toolbarLine(width int) string {
 	bad := lipgloss.NewStyle().Foreground(theme.Bad)
 
 	container, _ := m.activeContainer()
-	parts := []string{dim.Render("container ") + text.Render(container)}
+	var parts []string
+	if m.previous {
+		// First, so it survives truncation: every line below is a run that
+		// has already ended, and nothing on screen will move.
+		parts = append(parts, warn.Bold(true).Render("previous run"))
+	}
+	containerPart := dim.Render("container ") + text.Render(container)
 	if len(m.pod.Containers) > 1 {
 		next := m.pod.Containers[m.nextContainerIndex()]
-		parts[0] += dim.Render(" (tab: " + next + ")")
+		containerPart += dim.Render(" (tab: " + next + ")")
 	}
-	parts = append(parts, dim.Render("since ")+text.Render(m.sinceLabel()))
+	parts = append(parts, containerPart)
+	if !m.previous {
+		parts = append(parts, dim.Render("since ")+text.Render(m.sinceLabel()))
+	}
 	parts = append(parts, dim.Render("wrap ")+text.Render(onOff(m.view.Wrap)))
 	parts = append(parts, dim.Render("timestamps ")+text.Render(onOff(m.view.Timestamps)))
 	left := strings.Join(parts, dim.Render("  ·  "))
@@ -196,6 +214,9 @@ func (m Model) loadingBody(width, height int) string {
 	dim := lipgloss.NewStyle().Foreground(theme.TextDim)
 	faint := lipgloss.NewStyle().Foreground(theme.TextGhost)
 	final := faint.Render("since " + m.sinceLabel() + " · waiting for log history…")
+	if m.previous {
+		final = faint.Render("previous run · waiting for its logs…")
+	}
 	return decorativeBars(width, height, dim, faint) + "\n" + final
 }
 
@@ -429,6 +450,11 @@ func (m Model) statusLine(theme tui.Theme, width int) string {
 
 	var line string
 	switch {
+	case m.previous:
+		container, _ := m.activeContainer()
+		line = lipgloss.NewStyle().Foreground(theme.Warn).Render("previous run of "+container+" · ended") +
+			dim.Render(fmt.Sprintf("  ·  %d lines  ·  %s for the current run", len(m.buffer.Entries), verbs.LogCurrentRun.Key))
+		return components.Pad(line, width)
 	case m.stream == StreamReconnecting:
 		line = dim.Render("↺ reconnecting…")
 	case !m.view.AutoScroll:

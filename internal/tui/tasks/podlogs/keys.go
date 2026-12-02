@@ -20,17 +20,31 @@ func (m Model) Keybar() tui.Keybar {
 		}
 	}
 
-	follow := verbs.LogFollow
-	if m.view.AutoScroll {
-		follow = verbs.LogPause
+	// A previous run is finished: there's nothing to follow or pause, and no
+	// since-window to cycle — its slots name the way back instead.
+	var first []tui.KeyHint
+	if !m.previous {
+		follow := verbs.LogFollow
+		if m.view.AutoScroll {
+			follow = verbs.LogPause
+		}
+		first = append(first, follow.Hint())
 	}
-	groups := [][]tui.KeyHint{{
-		follow.Hint(),
+	first = append(first,
 		verbs.LogNextWarning.Hint(),
 		verbs.LogNextError.Hint(),
 		verbs.LogToggleWrap.Hint(),
-	}}
-	nav := []tui.KeyHint{verbs.LogCycleSince.Hint()}
+	)
+	groups := [][]tui.KeyHint{first}
+	var nav []tui.KeyHint
+	switch {
+	case m.previous:
+		nav = append(nav, verbs.LogCurrentRun.Hint())
+	case m.hasPreviousRun():
+		nav = append(nav, verbs.LogPreviousRun.Hint(), verbs.LogCycleSince.Hint())
+	default:
+		nav = append(nav, verbs.LogCycleSince.Hint())
+	}
 	if len(m.pod.Containers) > 1 {
 		nav = append(nav, verbs.LogCycleContainer.Hint())
 	}
