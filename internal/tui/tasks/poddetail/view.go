@@ -210,6 +210,20 @@ func (m Model) terminationBanner(theme tui.Theme, width int) string {
 	// An undated termination (ContainerStatusUnknown carries no finishedAt)
 	// drops the age segment rather than inventing one.
 	factText := fmt.Sprintf("exit %d · %s", lt.ExitCode, lt.Reason)
+	sigName, sigGloss, isSignal := kube.ExitSignal(lt.ExitCode)
+	// OOMKilled is always SIGKILL, so naming the signal would only repeat it;
+	// ContainerStatusUnknown's 137 is synthesized by the kubelet for a
+	// container it lost, not a signal any process received.
+	if lt.Reason == "OOMKilled" || lt.Reason == "ContainerStatusUnknown" {
+		isSignal = false
+	}
+	if isSignal {
+		factText += " · " + sigName
+	}
+	if lt.RanForKnown {
+		// "ran 3s" vs "ran 6h" separates a crash on startup from one under load.
+		factText += " · ran " + shortDur(lt.RanFor)
+	}
 	if lt.AgeKnown {
 		factText += fmt.Sprintf(" · %s ago", shortDur(lt.Age))
 	}
@@ -226,8 +240,15 @@ func (m Model) terminationBanner(theme tui.Theme, width int) string {
 	bodyStyle := lipgloss.NewStyle().Foreground(theme.BadText).Background(theme.ErrBannerBg)
 	container := lipgloss.NewStyle().Foreground(theme.Warn).Background(theme.ErrBannerBg).Render(lt.Container)
 	what := fmt.Sprintf(" exited with code %d.", lt.ExitCode)
-	if lt.Reason == "OOMKilled" && lt.MemLimitBytes > 0 {
+	switch {
+	case lt.Reason == "OOMKilled" && lt.MemLimitBytes > 0:
 		what = " exceeded memory limit " + formatBytes(lt.MemLimitBytes) + "."
+	case lt.Reason == "OOMKilled" && lt.MemLimitBytes <= 0:
+		what = " was killed for running out of memory."
+	case isSignal:
+		// exit 128+N is "killed by signal N": name the signal in words, since
+		// a bare 139 says nothing to most readers.
+		what = fmt.Sprintf(" was killed by %s (%s).", sigName, sigGloss)
 	}
 	if lt.BackingOff {
 		what += fmt.Sprintf(" Next backoff ~%s.", shortDur(lt.NextBackoff()))
@@ -235,7 +256,40 @@ func (m Model) terminationBanner(theme tui.Theme, width int) string {
 	body := bodyStyle.Render("Container ") + container + bodyStyle.Render(what)
 
 	gap := lipgloss.NewStyle().Background(theme.ErrBannerBg).Render("  ")
-	return errBanner(theme, width, title+gap+facts+"\n"+body)
+	lines := []string{title + gap + facts, body}
+	lines = append(lines, terminationMessageLines(theme, width, lt.Message)...)
+	return errBanner(theme, width, strings.Join(lines, "\n"))
+}
+
+// terminationMessageMaxLines caps the termination message the banner shows.
+// The message is the container's own termination-log text or, under
+// FallbackToLogsOnError, up to 80 lines of its log — whose crash is at the
+// end, so the tail is what's kept.
+const terminationMessageMaxLines = 6
+
+// terminationMessageLines renders the kubelet-recorded termination message
+// under the banner's body line: verbatim, indented, each line truncated to
+// the banner's text width, the last terminationMessageMaxLines lines only
+// (with a note saying how many earlier ones were left out).
+func terminationMessageLines(theme tui.Theme, width int, message string) []string {
+	if message == "" {
+		return nil
+	}
+	msgStyle := lipgloss.NewStyle().Foreground(theme.BadMuted).Background(theme.ErrBannerBg)
+	// Padding(1,1) plus the one-cell accent bar leave width-3 for text; the
+	// two-space indent comes out of that.
+	textWidth := max(width-5, 10)
+	raw := strings.Split(strings.ReplaceAll(message, "\r\n", "\n"), "\n")
+	var out []string
+	if hidden := len(raw) - terminationMessageMaxLines; hidden > 0 {
+		raw = raw[hidden:]
+		out = append(out, msgStyle.Render(fmt.Sprintf("  … %d earlier lines of the termination message", hidden)))
+	}
+	for _, l := range raw {
+		l = strings.ReplaceAll(l, "\t", "    ")
+		out = append(out, msgStyle.Render("  "+components.Truncate(l, textWidth)))
+	}
+	return out
 }
 
 // configErrorBanner is the "why won't it start" banner for containers stuck

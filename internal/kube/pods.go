@@ -2,6 +2,7 @@ package kube
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -146,6 +147,48 @@ type LastTermination struct {
 	// and is Running has no pending backoff, so NextBackoff only means
 	// something while this is true.
 	BackingOff bool
+	// RanFor is how long the terminated run lasted (startedAt → finishedAt),
+	// which tells a crash on startup apart from one under load. RanForKnown
+	// is false when either timestamp is missing (ContainerStatusUnknown, or
+	// a container killed before it started).
+	RanFor      time.Duration
+	RanForKnown bool
+	// Message is the termination message the kubelet recorded: what the
+	// container wrote to its terminationMessagePath, or — under
+	// terminationMessagePolicy FallbackToLogsOnError — the tail of its log
+	// (at most 80 lines / 2 KB). Verbatim, possibly multi-line, often empty.
+	Message string
+}
+
+// ExitSignal names the signal behind a 128+N exit code — the shell/runtime
+// convention for "killed by signal N" — with a short plain-language gloss.
+// ok is false for an ordinary exit status (≤128) or an unknown signal.
+func ExitSignal(exitCode int32) (name, gloss string, ok bool) {
+	switch exitCode - 128 {
+	case 1:
+		return "SIGHUP", "hangup", true
+	case 2:
+		return "SIGINT", "interrupted", true
+	case 3:
+		return "SIGQUIT", "quit", true
+	case 4:
+		return "SIGILL", "illegal instruction", true
+	case 6:
+		return "SIGABRT", "aborted", true
+	case 7:
+		return "SIGBUS", "bus error", true
+	case 8:
+		return "SIGFPE", "arithmetic fault", true
+	case 9:
+		return "SIGKILL", "force-killed", true
+	case 11:
+		return "SIGSEGV", "segmentation fault", true
+	case 13:
+		return "SIGPIPE", "broken pipe", true
+	case 15:
+		return "SIGTERM", "asked to stop", true
+	}
+	return "", "", false
 }
 
 // NextBackoff estimates kubelet's CrashLoopBackOff delay before the next
@@ -411,7 +454,12 @@ func findLastTermination(statusLists ...[]corev1.ContainerStatus) *LastTerminati
 		lt.FinishedAt = best.FinishedAt.Time
 		lt.Age = metav1.Now().Sub(lt.FinishedAt).Round(0)
 		lt.AgeKnown = true
+		if !best.StartedAt.IsZero() && !best.FinishedAt.Time.Before(best.StartedAt.Time) {
+			lt.RanFor = best.FinishedAt.Sub(best.StartedAt.Time)
+			lt.RanForKnown = true
+		}
 	}
+	lt.Message = strings.TrimSpace(best.Message)
 	return lt
 }
 
