@@ -528,19 +528,31 @@ func (m Model) barsLine(theme tui.Theme) string {
 	dim := lipgloss.NewStyle().Foreground(theme.TextDim)
 	const barWidth = 16
 
-	cpuBar := components.MiniBar(m.pod.CPUMilli, m.pod.CPULimitMilli, barWidth, barStyles)
-	cpuText := dim.Render(fmt.Sprintf("%s / %s", usageText(m.pod.CPU), limitText(m.pod.CPULimitMilli, formatMilli)))
-	memRatio := ratio(m.pod.MEMBytes, m.pod.MEMLimitBytes)
-	memStyle := dim
-	if memRatio >= 0.96 {
-		memStyle = lipgloss.NewStyle().Foreground(theme.BadText)
-	}
-	memBar := components.MiniBarBadAt(m.pod.MEMBytes, m.pod.MEMLimitBytes, barWidth, barStyles, 0.96)
-	memText := memStyle.Render(fmt.Sprintf("%s / %s", usageText(m.pod.MEM), limitText(m.pod.MEMLimitBytes, formatBytes)))
-
 	faint := lipgloss.NewStyle().Foreground(theme.TextFaint)
-	cpu := faint.Render("CPU ") + cpuBar + " " + cpuText
-	mem := faint.Render("MEM ") + memBar + " " + memText
+
+	// A container with no limit (BestEffort, or a Burstable pod that only sets
+	// requests) has no denominator: MiniBar's "–" would read as "metrics
+	// unavailable" and hide the usage beside it, so a limitless metric shows
+	// its usage plainly and says there is no limit instead of drawing a bar.
+	cpu := faint.Render("CPU ")
+	if m.pod.CPULimitMilli > 0 {
+		cpu += components.MiniBar(m.pod.CPUMilli, m.pod.CPULimitMilli, barWidth, barStyles) + " " +
+			dim.Render(fmt.Sprintf("%s / %s", usageText(m.pod.CPU), formatMilli(m.pod.CPULimitMilli)))
+	} else {
+		cpu += noLimitText(usageText(m.pod.CPU), theme)
+	}
+
+	mem := faint.Render("MEM ")
+	if m.pod.MEMLimitBytes > 0 {
+		memStyle := dim
+		if ratio(m.pod.MEMBytes, m.pod.MEMLimitBytes) >= 0.96 {
+			memStyle = lipgloss.NewStyle().Foreground(theme.BadText)
+		}
+		mem += components.MiniBarBadAt(m.pod.MEMBytes, m.pod.MEMLimitBytes, barWidth, barStyles, 0.96) + " " +
+			memStyle.Render(fmt.Sprintf("%s / %s", usageText(m.pod.MEM), formatBytes(m.pod.MEMLimitBytes)))
+	} else {
+		mem += noLimitText(usageText(m.pod.MEM), theme)
+	}
 	return cpu + "   " + mem
 }
 
@@ -551,11 +563,12 @@ func ratio(used, limit int64) float64 {
 	return float64(used) / float64(limit)
 }
 
-func limitText(limit int64, format func(int64) string) string {
-	if limit <= 0 {
-		return "–"
-	}
-	return format(limit)
+// noLimitText renders a limitless metric's usage in the primary text color
+// (it's the only number on the line, so it shouldn't sit dim beside a
+// missing bar) followed by a dim "no limit".
+func noLimitText(usage string, theme tui.Theme) string {
+	return lipgloss.NewStyle().Foreground(theme.TextSecondary).Render(usage) +
+		lipgloss.NewStyle().Foreground(theme.TextDim).Render(" · no limit")
 }
 
 func formatMilli(v int64) string { return fmt.Sprintf("%dm", v) }
