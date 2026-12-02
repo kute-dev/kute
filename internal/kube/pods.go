@@ -158,6 +158,15 @@ type LastTermination struct {
 	// terminationMessagePolicy FallbackToLogsOnError — the tail of its log
 	// (at most 80 lines / 2 KB). Verbatim, possibly multi-line, often empty.
 	Message string
+	// Current is true when this termination is the container's current
+	// state (it has not restarted since — a failed Job's pod), false when it
+	// is the previous run (lastState). It decides whether the crashed run's
+	// logs are read with previous=true.
+	Current bool
+	// LogsReadable is false when the record carries no container ID: the
+	// container was never created (or the kubelet lost it), so there is no
+	// run whose logs the kubelet could serve.
+	LogsReadable bool
 }
 
 // ExitSignal names the signal behind a 128+N exit code — the shell/runtime
@@ -424,20 +433,21 @@ func applyContainerStatus(info *ContainerInfo, s corev1.ContainerStatus) {
 func findLastTermination(statusLists ...[]corev1.ContainerStatus) *LastTermination {
 	var best *corev1.ContainerStateTerminated
 	var bestStatus corev1.ContainerStatus
-	consider := func(s corev1.ContainerStatus, t *corev1.ContainerStateTerminated) {
+	var bestCurrent bool
+	consider := func(s corev1.ContainerStatus, t *corev1.ContainerStateTerminated, current bool) {
 		if t == nil || t.ExitCode == 0 {
 			return
 		}
 		// A zero FinishedAt never beats a real one, so an undated record
 		// only wins when it's the only abnormal termination there is.
 		if best == nil || t.FinishedAt.After(best.FinishedAt.Time) {
-			best, bestStatus = t, s
+			best, bestStatus, bestCurrent = t, s, current
 		}
 	}
 	for _, statuses := range statusLists {
 		for _, s := range statuses {
-			consider(s, s.State.Terminated)
-			consider(s, s.LastTerminationState.Terminated)
+			consider(s, s.State.Terminated, true)
+			consider(s, s.LastTerminationState.Terminated, false)
 		}
 	}
 	if best == nil {
@@ -449,6 +459,8 @@ func findLastTermination(statusLists ...[]corev1.ContainerStatus) *LastTerminati
 		Reason:       best.Reason,
 		RestartCount: bestStatus.RestartCount,
 		BackingOff:   bestStatus.State.Waiting != nil && bestStatus.State.Waiting.Reason == "CrashLoopBackOff",
+		Current:      bestCurrent,
+		LogsReadable: best.ContainerID != "",
 	}
 	if !best.FinishedAt.IsZero() {
 		lt.FinishedAt = best.FinishedAt.Time

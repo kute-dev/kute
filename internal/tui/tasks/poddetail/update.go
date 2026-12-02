@@ -74,10 +74,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.conn = kube.ConnState(msg)
 		m.actions.SetOffline(m.conn.Offline())
 		if wasOffline && !m.conn.Offline() && m.lister != nil {
-			return m, m.restartMetrics()
+			// A tail read that failed around the outage gets one more try.
+			if m.crashErr != nil {
+				m.crashKey = crashLogKey{}
+			}
+			return m, tea.Batch(m.restartMetrics(), m.syncCrashLogs())
 		}
 	case loadedMsg:
 		return m.applyLoaded(msg)
+	case crashLogsMsg:
+		m.applyCrashLogs(msg)
+		return m, nil
 	case tui.CacheSyncRetryMsg:
 		if msg.Gen == m.syncRetryGen && m.lister != nil {
 			return m, m.load()
@@ -228,7 +235,9 @@ func (m *Model) applyLoaded(msg loadedMsg) (tea.Model, tea.Cmd) {
 	}
 	m.state = tui.TaskStateReady
 	m.feedback = ""
-	return m, retry
+	// The crashed run's tail is read once per terminated run, so a reload
+	// for an unrelated watch event issues nothing here.
+	return m, tea.Batch(retry, m.syncCrashLogs())
 }
 
 func (m *Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

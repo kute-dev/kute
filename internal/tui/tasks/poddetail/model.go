@@ -121,6 +121,7 @@ type Config struct {
 	Lister       resources.RawLister
 	Metrics      MetricsReader
 	Events       EventsReader
+	CrashLogs    CrashLogReader // nil: the termination banner shows no log tail
 	Mutator      kube.Mutator
 	OpenLogs     OpenLogsFunc
 	OpenYAML     OpenYAMLFunc
@@ -156,6 +157,7 @@ type Model struct {
 	lister       resources.RawLister
 	metrics      MetricsReader
 	events       EventsReader
+	crashLogs    CrashLogReader
 	mutator      kube.Mutator
 	actions      actions.Controller
 	openLogs     OpenLogsFunc
@@ -247,6 +249,13 @@ type Model struct {
 	// retry scheduled before a newer one can't fire a duplicate reload.
 	syncRetryGen int
 
+	// crashKey is the terminated run whose log tail was last requested
+	// (crashlogs.go); crashLoaded/crashLines/crashErr are its answer.
+	crashKey    crashLogKey
+	crashLoaded bool
+	crashLines  []string
+	crashErr    error
+
 	// conn is the last kube.ConnStateMsg forwarded by the root shell — the
 	// header badge's real connection state (mock 5a: "● connected · 12ms",
 	// red "◌ disconnected" mid-outage).
@@ -330,6 +339,7 @@ func New(cfg Config) Model {
 		lister:       cfg.Lister,
 		metrics:      cfg.Metrics,
 		events:       cfg.Events,
+		crashLogs:    cfg.CrashLogs,
 		mutator:      cfg.Mutator,
 		actions:      actions.New(cfg.Mutator),
 		openLogs:     cfg.OpenLogs,

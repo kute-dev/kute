@@ -258,6 +258,7 @@ func (m Model) terminationBanner(theme tui.Theme, width int) string {
 	gap := lipgloss.NewStyle().Background(theme.ErrBannerBg).Render("  ")
 	lines := []string{title + gap + facts, body}
 	lines = append(lines, terminationMessageLines(theme, width, lt.Message)...)
+	lines = append(lines, m.crashLogLines(theme, width)...)
 	return errBanner(theme, width, strings.Join(lines, "\n"))
 }
 

@@ -481,6 +481,7 @@ var (
 	_ browse.MetricsReader         = (*kube.Cluster)(nil)
 	_ browse.NodeMetricsReader     = (*kube.Cluster)(nil)
 	_ poddetail.EventsReader       = (*kube.Cluster)(nil)
+	_ poddetail.CrashLogReader     = (*kube.Cluster)(nil)
 	_ yamlview.YAMLReader          = (*kube.Cluster)(nil)
 	_ events.EventsReader          = (*kube.Cluster)(nil)
 	_ objectdetail.EventsReader    = (*kube.Cluster)(nil)
@@ -545,6 +546,7 @@ var (
 	_ browse.MetricsReader         = (*fake.Cluster)(nil)
 	_ browse.NodeMetricsReader     = (*fake.Cluster)(nil)
 	_ poddetail.EventsReader       = (*fake.Cluster)(nil)
+	_ poddetail.CrashLogReader     = (*fake.Cluster)(nil)
 	_ yamlview.YAMLReader          = (*fake.Cluster)(nil)
 	_ events.EventsReader          = (*fake.Cluster)(nil)
 	_ objectdetail.EventsReader    = (*fake.Cluster)(nil)
@@ -583,6 +585,7 @@ type seams interface {
 	nodedetail.NodeDiskReader
 	kube.Mutator
 	poddetail.EventsReader
+	poddetail.CrashLogReader
 	yamlview.YAMLReader
 	events.EventsReader
 	objectdetail.EventsReader
@@ -1076,6 +1079,7 @@ func openPodDetailFunc(sess *tui.Session, active seams, openLogs browse.OpenLogs
 			Lister:       active,
 			Metrics:      active,
 			Events:       active,
+			CrashLogs:    active,
 			Shells:       shells,
 			OpenDebug:    poddetail.OpenDebugFunc(openDebug),
 			Mutator:      active,

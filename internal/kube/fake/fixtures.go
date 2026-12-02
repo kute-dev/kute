@@ -411,9 +411,15 @@ func NewDemo() *Cluster {
 	})
 
 	c.SeedLogs("default", "worker-0", []string{
-		"2024-01-01T00:00:00Z INF starting worker",
-		"2024-01-01T00:00:05Z ERR panic: connection refused",
-		"2024-01-01T00:00:06Z INF restarting",
+		// The crashed run's own last words — what 5a's last-termination
+		// banner tails through TerminatedLogTail.
+		"2024-01-01T00:00:00Z INF starting worker queue=jobs concurrency=4",
+		"2024-01-01T00:00:01Z INF connecting to redis at redis.default.svc:6379",
+		"2024-01-01T00:00:04Z WRN redis dial failed, retrying attempt=3",
+		"2024-01-01T00:00:05Z ERR panic: dial tcp 10.96.14.7:6379: connect: connection refused",
+		"goroutine 1 [running]:",
+		"main.mustConnect(...)",
+		"\t/src/cmd/worker/main.go:48 +0x1c4",
 	})
 
 	demoRBACFixtures(c, age)
