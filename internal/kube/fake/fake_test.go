@@ -761,23 +761,23 @@ func TestNewDemoIsFeatureComplete(t *testing.T) {
 	ctx := t.Context()
 
 	pods, err := c.ListRaw(ctx, kube.KindPod, "")
-	if err != nil || len(pods) != 35 {
-		t.Fatalf("ListRaw(Pod) = %d, %v, want 35 fixture pods", len(pods), err)
+	if err != nil || len(pods) != 38 {
+		t.Fatalf("ListRaw(Pod) = %d, %v, want 38 fixture pods", len(pods), err)
 	}
 	if pod, ok := findPod(pods, "api-7d9f6c8-abcde"); !ok || len(pod.Spec.Containers) < 2 {
 		t.Fatalf("expected a multi-container pod (10a's exec-picker is otherwise unreachable in --demo), got %+v (ok=%v)", pod, ok)
 	}
 	deploys, _ := c.ListRaw(ctx, kube.KindDeployment, "")
-	if len(deploys) != 16 {
-		t.Fatalf("expected 16 deployment fixtures, got %d", len(deploys))
+	if len(deploys) != 17 {
+		t.Fatalf("expected 17 deployment fixtures, got %d", len(deploys))
 	}
 	nodes, _ := c.ListRaw(ctx, kube.KindNode, "")
-	if len(nodes) != 4 {
-		t.Fatalf("expected 4 node fixtures, got %d", len(nodes))
+	if len(nodes) != 5 {
+		t.Fatalf("expected 5 node fixtures, got %d", len(nodes))
 	}
 	namespaces, _ := c.ListRaw(ctx, kube.KindNamespace, "")
-	if len(namespaces) != 10 {
-		t.Fatalf("expected 10 namespace fixtures, got %d", len(namespaces))
+	if len(namespaces) != 11 {
+		t.Fatalf("expected 11 namespace fixtures, got %d", len(namespaces))
 	}
 	events, err := c.ObjectEvents(ctx, "default", kube.KindPod, "worker-0")
 	if err != nil || len(events) == 0 {
@@ -796,8 +796,8 @@ func TestNewDemoIsFeatureComplete(t *testing.T) {
 	if pm, ok := podMetrics[kube.PodKey("default", "api-7d9f6c8-abcde")]; !ok || pm.CPU == "n/a" || pm.CPUMilli == 0 {
 		t.Fatalf("expected real (non-n/a) CPU usage for a Running pod, got %+v (ok=%v)", pm, ok)
 	}
-	if nm, err := c.NodeMetrics(ctx); err != nil || len(nm) != 4 {
-		t.Fatalf("NodeMetrics = %d, %v, want 4 fixture nodes", len(nm), err)
+	if nm, err := c.NodeMetrics(ctx); err != nil || len(nm) != 5 {
+		t.Fatalf("NodeMetrics = %d, %v, want 5 fixture nodes", len(nm), err)
 	}
 	if _, _, err := c.GetYAML(ctx, kube.KindPod, "default", "worker-0"); err != nil {
 		t.Fatalf("GetYAML: %v", err)

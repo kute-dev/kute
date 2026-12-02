@@ -89,6 +89,7 @@ func (m Model) Strips(width int) []string {
 		return nil
 	}
 	lines := []string{m.summaryLine(m.Theme(), width)}
+	lines = append(lines, m.recreationBand(m.Theme(), width)...)
 	if m.filterActive {
 		lines = append(lines, m.filterStripLine(m.Theme(), width))
 	}
@@ -508,6 +509,12 @@ func (m Model) revisionStatus(theme tui.Theme, idx int) (glyph, text string, sty
 			return tui.GlyphFailed, m.rail[idx].LiveStatusText, lipgloss.NewStyle().Foreground(theme.Bad)
 		}
 		return tui.GlyphPending, m.rail[idx].LiveStatusText, lipgloss.NewStyle().Foreground(theme.Warn)
+	}
+	// Pods recreated without a rollout (a node replaced or rebooted) reset
+	// every restart count, so "stable 12d" over pods an hour old would claim
+	// nothing happened; the card's own age already says how old the revision is.
+	if r, ok := m.railRecreation(); idx == 0 && ok && r.Newest.After(start) {
+		return tui.GlyphRestarts, "pods recreated " + shortAge(end.Sub(r.Newest)), lipgloss.NewStyle().Foreground(theme.Warn)
 	}
 	return tui.GlyphRunning, "stable " + shortAge(end.Sub(start)), lipgloss.NewStyle().Foreground(theme.Good)
 }

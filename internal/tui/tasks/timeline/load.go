@@ -15,6 +15,7 @@ import (
 
 	"github.com/kute-dev/kute/internal/kube"
 	"github.com/kute-dev/kute/internal/resources"
+	"github.com/kute-dev/kute/internal/tui"
 )
 
 // load fetches every source of 16a/16b's merged feed (Events, container
@@ -72,7 +73,10 @@ func (m Model) load() tea.Cmd {
 		attachChangeCause(ctx, lister, namespace, rail)
 
 		merged := kube.MergeTimeline(eventEntries, restartEntries, rolloutEntries, revisionEntries, argoSyncEntries)
-		return loadedMsg{epoch: epoch, entries: merged, rail: rail, railDeployment: railDeployment}
+		return loadedMsg{
+			epoch: epoch, entries: merged, rail: rail, railDeployment: railDeployment,
+			recreations: recreationsForScope(ctx, lister, namespace, objectKind, objectName),
+		}
 	}
 }
 
@@ -393,6 +397,78 @@ func resolveOwningDeployment(ctx context.Context, lister resources.RawLister, na
 	default:
 		return "", false
 	}
+}
+
+// recreationsForScope derives "why were these pods recreated?" for the
+// screen's scope (kube.DeriveRecreations) from caches load() already reads —
+// Pods and ReplicaSets in namespace — plus Nodes, which are cluster-scoped
+// and started eagerly at connect, so no informer starts here. Nodes are
+// best-effort: a namespace-scoped user is often Forbidden from listing
+// them, and an unsynced or failed Node cache is passed as nodesKnown=false
+// so the verdict never reads its silence as "no node transition".
+func recreationsForScope(ctx context.Context, lister resources.RawLister, namespace string, objectKind kube.ResourceKind, objectName string) []kube.Recreation {
+	if lister == nil {
+		return nil
+	}
+	switch objectKind {
+	case "", kube.KindPod, kube.KindNode, kube.KindDeployment, kube.KindStatefulSet, kube.KindDaemonSet:
+	default:
+		return nil
+	}
+	podObjs, err := lister.ListRaw(ctx, kube.KindPod, namespace)
+	if err != nil {
+		return nil
+	}
+	var pods []*corev1.Pod
+	for _, obj := range podObjs {
+		pod, ok := obj.(*corev1.Pod)
+		if !ok {
+			continue
+		}
+		switch objectKind {
+		case kube.KindPod:
+			if pod.Name != objectName {
+				continue
+			}
+		case kube.KindNode:
+			if pod.Spec.NodeName != objectName {
+				continue
+			}
+		}
+		pods = append(pods, pod)
+	}
+	var replicaSets []*appsv1.ReplicaSet
+	if rsObjs, err := lister.ListRaw(ctx, kube.KindReplicaSet, namespace); err == nil {
+		for _, obj := range rsObjs {
+			if rs, ok := obj.(*appsv1.ReplicaSet); ok {
+				replicaSets = append(replicaSets, rs)
+			}
+		}
+	}
+	var nodes []*corev1.Node
+	nodeObjs, nodeErr := lister.ListRaw(ctx, kube.KindNode, "")
+	nodesKnown := nodeErr == nil && tui.KindsSynced(lister, "", kube.KindNode) && tui.KindsError(lister, "", kube.KindNode) == nil
+	if nodesKnown {
+		for _, obj := range nodeObjs {
+			if n, ok := obj.(*corev1.Node); ok {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+
+	all := kube.DeriveRecreations(pods, replicaSets, nodes, nodesKnown)
+	switch objectKind {
+	case kube.KindDeployment, kube.KindStatefulSet, kube.KindDaemonSet:
+		owner := string(objectKind) + "/" + objectName
+		var scoped []kube.Recreation
+		for _, r := range all {
+			if r.Owner == owner {
+				scoped = append(scoped, r)
+			}
+		}
+		return scoped
+	}
+	return all
 }
 
 // splitObject splits a kube.TimelineEntry.Object string ("Pod/nva-worker-

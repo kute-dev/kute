@@ -132,6 +132,12 @@ type Model struct {
 	railFocused  bool
 	railSelected int
 
+	// recreations is the scope's "why were these pods recreated?" verdict
+	// (kube.DeriveRecreations, load.go's recreationsForScope), rendered as
+	// the band under the summary strip and folded into the rail's current
+	// card so "stable 12d" never sits over pods an hour old.
+	recreations []kube.Recreation
+
 	window       time.Duration
 	filterActive bool
 	filterInput  textfield.Model
@@ -153,6 +159,7 @@ type loadedMsg struct {
 	entries        []kube.TimelineEntry
 	rail           []kube.TimelineEntry
 	railDeployment string
+	recreations    []kube.Recreation
 	err            error
 }
 

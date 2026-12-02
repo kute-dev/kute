@@ -442,6 +442,7 @@ func NewDemo() *Cluster {
 	demoGatewayAPIFixtures(c, age)
 	demoFluxFixtures(c, age)
 	demoHelmReleaseFixtures(c, age)
+	demoRecreatedFixtures(c, age)
 
 	// "ghost" exercises 23a's ▲ "0 ready" backend state: a Service whose
 	// selector matches no pod at all, fronted by an Ingress rule that routes

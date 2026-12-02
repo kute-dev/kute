@@ -177,6 +177,7 @@ func (m *Model) applyLoaded(msg loadedMsg) (tea.Model, tea.Cmd) {
 	m.entries = msg.entries
 	m.rail = msg.rail
 	m.railDeployment = msg.railDeployment
+	m.recreations = msg.recreations
 	m.fetchedAt = time.Now()
 	m.recomputeVisible()
 	m.state = tui.TaskStateReady
