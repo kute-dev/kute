@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/kute-dev/kute/internal/kube"
 	"github.com/kute-dev/kute/internal/tui"
@@ -587,7 +588,7 @@ func (m Model) rowLineCount(e kube.TimelineEntry, width int) int {
 	if e.Kind == kube.TimelineRollout {
 		return len(components.Wrap(m.rolloutBodyText(e), whatW)) + 1 // +1: the trailing rule line
 	}
-	return len(components.Wrap(entrySummary(e), whatW))
+	return len(components.Wrap(m.entrySummary(e, whatW), whatW))
 }
 
 // foldedNormalLine is 9b's "▸ normal · N normal events — reason1 ·
@@ -744,7 +745,7 @@ func (m Model) renderRow(theme tui.Theme, e kube.TimelineEntry, selected bool, w
 	blankLeft := marker + dim.Render(padRight("", feedWhenW)) + gap(2) + dim.Render(padRight("", feedGlyphW))
 
 	whatW := m.feedWhatWidth(width)
-	whatLines := components.Wrap(entrySummary(e), whatW)
+	whatLines := components.Wrap(m.entrySummary(e, whatW), whatW)
 
 	if m.objectScoped() {
 		lines := make([]string, len(whatLines))
@@ -960,8 +961,22 @@ func compactImageTransition(prev, next string) string {
 // own REASON·OBJECT cell reused as a prefix) with the fuller Message
 // trailing, since Message alone drops the reason for restarts/rollouts
 // (their own Reason is "Restarted"/"Rollout", not embedded in Message the
-// way an Event's already reads).
-func entrySummary(e kube.TimelineEntry) string {
+// way an Event's already reads). whatW is the WHAT column's width, which
+// only restartPodLabel's budget reads.
+func (m Model) entrySummary(e kube.TimelineEntry, whatW int) string {
+	if pod := m.restartPodLabel(e); pod != "" {
+		// "Restarted · kube-system/kube-proxy-x2x9k · api · Error · exit
+		// 139": the pod identity is what gets shortened, never the
+		// container/reason/exit tail that says what actually happened, so
+		// the row stays one line at 80 columns. The pod keeps both ends
+		// (namespace and the unique pod-hash suffix) — a floor of
+		// restartPodMinW lets a very long message wrap rather than shrink
+		// the pod to nothing.
+		head := e.Reason + " · "
+		tail := " · " + e.Message
+		budget := max(whatW-ansi.StringWidth(head)-ansi.StringWidth(tail), restartPodMinW)
+		return head + middleEllipsis(pod, budget) + tail
+	}
 	if e.Kind == kube.TimelineRevision {
 		// "Revision applied · kustomization/nva-workers · master@efd398b"
 		// plus the commit subject when the cluster actually had one — the
@@ -994,6 +1009,46 @@ func entrySummary(e kube.TimelineEntry) string {
 		return e.Reason
 	}
 	return e.Reason + " · " + e.Message
+}
+
+// restartPodMinW is the narrowest a restart row's pod label is ever cut to.
+const restartPodMinW = 16
+
+// restartPodLabel names the pod a restart row belongs to, for the scopes
+// that would otherwise leave it unsaid: a 16b feed spanning several pods
+// (a Node, Deployment, StatefulSet or DaemonSet "+ its pods"). Its Message
+// names only the container, so without this a node's feed shows a column
+// of "Restarted · api · Error · exit 139" with no way to tell whose. Empty
+// on a Pod scope (the header already names the one pod) and in 16a, whose
+// own OBJECT column carries the pod. namespace/pod when the feed crosses
+// namespaces (Namespace "" — a Node's pods), bare pod name otherwise.
+func (m Model) restartPodLabel(e kube.TimelineEntry) string {
+	if e.Kind != kube.TimelineRestart || !m.objectScoped() || m.objectKind == kube.KindPod {
+		return ""
+	}
+	kind, name := splitObject(e.Object)
+	if kind != kube.KindPod || name == "" {
+		return ""
+	}
+	if m.namespace == "" && e.Namespace != "" {
+		return e.Namespace + "/" + name
+	}
+	return name
+}
+
+// middleEllipsis shortens s to width cells by replacing its middle with
+// "…", keeping both ends — a pod's namespace and its unique hash suffix.
+// Mirrors tui's own unexported helper of the same name.
+func middleEllipsis(s string, width int) string {
+	if ansi.StringWidth(s) <= width {
+		return s
+	}
+	if width <= 1 {
+		return ansi.Truncate(s, width, "")
+	}
+	head := width / 2
+	tail := width - 1 - head
+	return ansi.Truncate(s, head, "") + "…" + ansi.TruncateLeft(s, ansi.StringWidth(s)-tail, "")
 }
 
 func shortAge(d time.Duration) string {

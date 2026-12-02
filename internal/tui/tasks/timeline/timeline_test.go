@@ -1797,3 +1797,87 @@ func TestDeploymentArgoAndFluxChangesReloadTheTimeline(t *testing.T) {
 		t.Fatal("an unrelated ConfigMap change must not reload the timeline")
 	}
 }
+
+// TestRestartRowNamesItsPodWhenFeedSpansPods pins whose restart a row is.
+// A restart's Message names only the container, so a feed spanning several
+// pods (a Node's, a workload's "+ its pods") must add the pod — namespace/
+// pod when the feed crosses namespaces — while a Pod scope (the header names
+// the pod) and 16a (its OBJECT column names it) stay as they were. At 80
+// columns a long pod is middle-ellipsized so the container, reason and exit
+// code still land on the row's one line.
+func TestRestartRowNamesItsPodWhenFeedSpansPods(t *testing.T) {
+	restart := func(ns, pod string) kube.TimelineEntry {
+		return kube.TimelineEntry{
+			Time: goldenNow.Add(-2 * time.Hour), Kind: kube.TimelineRestart,
+			Object: "Pod/" + pod, Namespace: ns, Reason: "Restarted", Message: "api · Error · exit 139",
+		}
+	}
+	const longPod = "prometheus-kube-prometheus-stack-prometheus-operator-5f8d9c7b6d-x2x9k"
+	cases := []struct {
+		name      string
+		cfg       Config
+		entry     kube.TimelineEntry
+		width     int
+		want      string
+		notWant   string
+		wantLines int
+	}{
+		{
+			name:  "node scope crosses namespaces",
+			cfg:   Config{ObjectKind: kube.KindNode, ObjectName: "node-a"},
+			entry: restart("kube-system", "kube-proxy-x2x9k"), width: 120,
+			want: "Restarted · kube-system/kube-proxy-x2x9k · api · Error · exit 139", wantLines: 1,
+		},
+		{
+			name:  "node scope long pod keeps both ends and the exit at 80 columns",
+			cfg:   Config{ObjectKind: kube.KindNode, ObjectName: "node-a"},
+			entry: restart("monitoring", longPod), width: 80,
+			want: "Restarted · monitoring/prom…8d9c7b6d-x2x9k · api · Error · exit 139", wantLines: 1,
+		},
+		{
+			name:  "workload scope has a fixed namespace",
+			cfg:   Config{Namespace: "shop", ObjectKind: kube.KindDeployment, ObjectName: "api"},
+			entry: restart("shop", "api-7d9f8b6c5d-k2m9x"), width: 80,
+			want: "Restarted · api-7d9f8b6c5d-k2m9x · api · Error · exit 139", notWant: "shop/", wantLines: 1,
+		},
+		{
+			name:  "pod scope is unchanged",
+			cfg:   Config{Namespace: "shop", ObjectKind: kube.KindPod, ObjectName: "api-7d9f8b6c5d-k2m9x"},
+			entry: restart("shop", "api-7d9f8b6c5d-k2m9x"), width: 80,
+			want: "Restarted · api · Error · exit 139", notWant: "Restarted · api-7d9f8b6c5d", wantLines: 1,
+		},
+		{
+			name:  "namespace scope keeps the pod in its OBJECT column",
+			cfg:   Config{Namespace: "shop"},
+			entry: restart("shop", "api-7d9f8b6c5d-k2m9x"), width: 120,
+			want: "Restarted · api · Error · exit 139", notWant: "Restarted · api-7d9f8b6c5d", wantLines: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cfg.Session = newSession()
+			tc.cfg.Events = fakeEvents{}
+			m := New(tc.cfg)
+			m.SetSize(tc.width, 24)
+			m = loadFixedFeed(m, []kube.TimelineEntry{tc.entry}, nil, "")
+
+			lines := m.renderRow(m.Theme(), tc.entry, false, tc.width)
+			if len(lines) != tc.wantLines {
+				t.Fatalf("restart row rendered %d lines, want %d:\n%s", len(lines), tc.wantLines, plain(strings.Join(lines, "\n")))
+			}
+			if got := m.rowLineCount(tc.entry, tc.width); got != len(lines) {
+				t.Fatalf("rowLineCount = %d, renderRow = %d lines", got, len(lines))
+			}
+			row := plain(strings.Join(lines, "\n"))
+			if !strings.Contains(row, tc.want) {
+				t.Fatalf("restart row = %q, want it to contain %q", row, tc.want)
+			}
+			if tc.notWant != "" && strings.Contains(row, tc.notWant) {
+				t.Fatalf("restart row = %q, must not contain %q", row, tc.notWant)
+			}
+			if tc.cfg.ObjectKind == "" && !strings.Contains(row, "Pod/api-7d9f8b6c5d") {
+				t.Fatalf("16a restart row = %q lost its OBJECT column", row)
+			}
+		})
+	}
+}
