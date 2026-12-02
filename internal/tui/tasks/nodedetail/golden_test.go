@@ -29,15 +29,20 @@ const giByte = 1024 * 1024 * 1024
 // for why a pinned date would drift.
 func goldenNode() *corev1.Node {
 	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "worker-01"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "worker-01",
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-3 * 24 * time.Hour)),
+			Labels:            map[string]string{"kubernetes.azure.com/node-image-version": "AKSUbuntu-2204gen2containerd-202611.10.0"},
+		},
 		Spec: corev1.NodeSpec{
 			Taints: []corev1.Taint{
 				{Key: "node.kubernetes.io/memory-pressure", Effect: corev1.TaintEffectNoSchedule},
 			},
 		},
 		Status: corev1.NodeStatus{
+			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.30.6", OSImage: "Ubuntu 22.04.5 LTS"},
 			Conditions: []corev1.NodeCondition{
-				{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+				{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now().Add(-2 * time.Hour))},
 				{
 					Type:               corev1.NodeMemoryPressure,
 					Status:             corev1.ConditionTrue,

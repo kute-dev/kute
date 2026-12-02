@@ -1,13 +1,13 @@
   kute │ test-cluster › Nodes › worker-01                                                            ● connected · 8ms  
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 CONDITIONS                                                    REQUESTED / ALLOCATABLE                                   
-● Ready                                                       cpu  ▮▮▮▮▮▮▮▯▯▯▯▯ 2200m / 4000m                           
+● Ready · since 2h                                            cpu  ▮▮▮▮▮▮▮▯▯▯▯▯ 2200m / 4000m                           
 ▲ MemoryPressure — kubelet has insufficient memory availabl…  mem  ▮▮▮▮▮▮▮▮▮▮▮▮ 7.4Gi / 8.0Gi                           
 ● DiskPressure false                                          pods ▮▯▯▯▯▯▯▯▯▯▯▯ 3 / 110                                 
 ● PIDPressure false                                                                                                     
                                                               USED / CAPACITY                                           
-                                                              cpu  ▮▮▮▯▯▯▯▯▯▯▯▯ 940m / 4000m                            
-                                                              mem  ▮▮▮▮▮▮▮▯▯▯▯▯ 5.4Gi / 10.0Gi                          
+registered 3d ago · kubelet v1.30.6                           cpu  ▮▮▮▯▯▯▯▯▯▯▯▯ 940m / 4000m                            
+image AKSUbuntu-2204gen2containerd-202611.10.0                mem  ▮▮▮▮▮▮▮▯▯▯▯▯ 5.4Gi / 10.0Gi                          
                                                               disk ▮▮▮▮▮▮▮▮▮▮▯▯ 81.0Gi / 100.0Gi                        
                                                               img  ▮▮▮▮▯▯▯▯▯▯▯▯ 60.0Gi / 200.0Gi                        
                                                                                                                         

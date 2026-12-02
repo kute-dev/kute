@@ -191,7 +191,7 @@ func (m Model) titleLine(theme tui.Theme, width int) string {
 // the body past height.
 func (m Model) readyBody(width, height int) string {
 	theme := m.Theme()
-	left, right := m.factsBlocks(theme, height)
+	left, right := m.factsBlocks(theme, width, height)
 	topHeight, bottomHeight := panelHeights(height, len(left), len(right))
 
 	top := m.factsPanel(left, right, width, topHeight)
@@ -243,7 +243,9 @@ func panelBudget(bodyHeight int) (panel, capped int) {
 func (m Model) tableDataRows() int {
 	body := tui.FrameBodyHeight(m.height, m.stripLineCount())
 	theme := m.Theme()
-	left, right := m.factsBlocks(theme, body)
+	// Width only shapes line content, never the line count, so the model's
+	// own width serves for the height split.
+	left, right := m.factsBlocks(theme, m.width, body)
 	_, bottomHeight := panelHeights(body, len(left), len(right))
 	// -5: podsPanel's own health-strip line + its rule (2 lines) and the
 	// table's FooterLine (1 line) sit outside the table's own Height budget
@@ -274,11 +276,65 @@ func (m Model) factsPanel(left, right []string, width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) conditionsBlock(theme tui.Theme) []string {
+func (m Model) conditionsBlock(theme tui.Theme, colWidth int) []string {
 	title := lipgloss.NewStyle().Foreground(theme.TextFaint).Bold(true).Render("CONDITIONS")
 	lines := []string{title}
 	lines = append(lines, m.conditionLines()...)
+	if life := m.lifecycleLines(colWidth); len(life) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, life...)
+	}
 	return lines
+}
+
+// lifecycleLines is the node's own history as the Node object retains it
+// (kube.NodeLifecycleOf, cache only): when this Node registered — a replaced
+// VM (AKS node-image upgrade, VMSS reimage, scale-out) registers a new
+// object — the kubelet it runs, and the provider's node-image version,
+// falling back to the OS image when there's no such label (on kind or
+// on-prem that is the closest statement of what the machine runs). Plain
+// facts, no verdict: "registered 1h ago" beside the Ready line's "since 1h"
+// lets the reader see a new machine without kute claiming one. The image
+// line front-ellipsizes to colWidth (the facts panel's left column), since a
+// node image's version — the part that changes on an upgrade — is its tail.
+func (m Model) lifecycleLines(colWidth int) []string {
+	if m.node == nil {
+		return nil
+	}
+	theme := m.Theme()
+	label := lipgloss.NewStyle().Foreground(theme.TextFaint)
+	value := lipgloss.NewStyle().Foreground(theme.TextSecondary)
+	lc := kube.NodeLifecycleOf(m.node)
+
+	var lines, first []string
+	if !lc.Registered.IsZero() {
+		first = append(first, label.Render("registered ")+value.Render(shortAge(m.now.Sub(lc.Registered))+" ago"))
+	}
+	if lc.Kubelet != "" {
+		first = append(first, label.Render("kubelet ")+value.Render(lc.Kubelet))
+	}
+	if len(first) > 0 {
+		lines = append(lines, strings.Join(first, label.Render(" · ")))
+	}
+	imageLabel, image := "image ", lc.Image
+	if image == "" {
+		imageLabel, image = "os ", lc.OSImage
+	}
+	if image != "" {
+		image = components.TruncateFront(image, max(colWidth-len(imageLabel), 8))
+		lines = append(lines, label.Render(imageLabel)+value.Render(image))
+	}
+	return lines
+}
+
+// readySince is the Ready line's " · since <age>" trail: when the Ready
+// condition last changed, which a reboot or kubelet restart resets. Empty
+// when the condition carries no transition time.
+func (m Model) readySince(c corev1.NodeCondition, style lipgloss.Style) string {
+	if c.LastTransitionTime.IsZero() {
+		return ""
+	}
+	return style.Render(" · since " + shortAge(m.now.Sub(c.LastTransitionTime.Time)))
 }
 
 func (m Model) conditionLines() []string {
@@ -303,12 +359,12 @@ func (m Model) conditionLines() []string {
 			// — no "true" word — and the label itself stays dim (only the
 			// glyph carries the green), the same "healthy state renders dim,
 			// not green" carve-out 11a's own STATUS/ROLLOUT columns use.
-			lines = append(lines, good.Render(tui.GlyphRunning)+" "+secondary.Render(label))
+			lines = append(lines, good.Render(tui.GlyphRunning)+" "+secondary.Render(label)+m.readySince(c, dim))
 		case c.Type == corev1.NodeReady:
 			// docs/design README.md §11a: NotReady renders red on the nodes
 			// list (the identical signal) — this detail screen previously
 			// diverged with yellow for the same condition.
-			lines = append(lines, bad.Render(tui.GlyphFailed+" "+label+" false"))
+			lines = append(lines, bad.Render(tui.GlyphFailed+" "+label+" false")+m.readySince(c, dim))
 		case active:
 			// docs/design README.md §11b: "active pressure yellow with
 			// kubelet message + age" — the message clause is only appended
@@ -426,8 +482,8 @@ func (m Model) diskLine(theme tui.Theme) (string, bool) {
 // the panel's share of that height. readyBody and tableDataRows both go
 // through here so the height they lay out against and the height they
 // scroll against cannot drift apart.
-func (m Model) factsBlocks(theme tui.Theme, bodyHeight int) (left, right []string) {
-	left = m.conditionsBlock(theme)
+func (m Model) factsBlocks(theme tui.Theme, width, bodyHeight int) (left, right []string) {
+	left = m.conditionsBlock(theme, width/2) // factsPanel's left column width
 	right = m.allocationBlock(theme, false)
 	if _, capped := panelBudget(bodyHeight); len(right) > capped {
 		right = m.allocationBlock(theme, true)

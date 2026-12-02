@@ -382,11 +382,16 @@ func NewDemo() *Cluster {
 	c.Seed(kube.KindSecret, workerDB)
 	c.Seed(kube.KindConfigMap, demoConfigMap("worker-config", "default", age(14*24*time.Hour)))
 
+	// 11b's lifecycle facts: node-a is a freshly replaced VMSS instance
+	// (registered and Ready an hour ago, on a newer node image — the shape
+	// an AKS node-image upgrade leaves), node-b/node-c have been up for
+	// weeks, and node-d went NotReady a few minutes ago.
+	const oldImage, newImage = "AKSUbuntu-2204gen2containerd-202610.21.0", "AKSUbuntu-2204gen2containerd-202611.10.0"
 	c.Seed(kube.KindNode,
-		demoNode("node-a", true, false, false),
-		demoNode("node-b", true, true, false),   // MemoryPressure
-		demoNode("node-c", true, false, true),   // cordoned
-		demoNode("node-d", false, false, false), // NotReady
+		withNodeLifecycle(demoNode("node-a", true, false, false), age(62*time.Minute), age(61*time.Minute), newImage),
+		withNodeLifecycle(demoNode("node-b", true, true, false), age(21*24*time.Hour), age(21*24*time.Hour), oldImage), // MemoryPressure
+		withNodeLifecycle(demoNode("node-c", true, false, true), age(21*24*time.Hour), age(3*24*time.Hour), oldImage),  // cordoned
+		withNodeLifecycle(demoNode("node-d", false, false, false), age(21*24*time.Hour), age(6*time.Minute), oldImage), // NotReady
 	)
 
 	c.Seed(kube.KindEvent,
@@ -1946,6 +1951,22 @@ func demoNode(name string, ready, memoryPressure, cordoned bool) *corev1.Node {
 			},
 		},
 	}
+}
+
+// withNodeLifecycle gives a demo node the history a real Node object
+// carries (kube.NodeLifecycleOf): when it registered, when Ready last
+// changed, its kubelet, and an AKS-style node-image label.
+func withNodeLifecycle(n *corev1.Node, registered, readySince metav1.Time, image string) *corev1.Node {
+	n.CreationTimestamp = registered
+	for i := range n.Status.Conditions {
+		if n.Status.Conditions[i].Type == corev1.NodeReady {
+			n.Status.Conditions[i].LastTransitionTime = readySince
+		}
+	}
+	n.Labels = map[string]string{"kubernetes.azure.com/node-image-version": image}
+	n.Status.NodeInfo.KubeletVersion = "v1.30.6"
+	n.Status.NodeInfo.OSImage = "Ubuntu 22.04.5 LTS"
+	return n
 }
 
 func boolCondition(v bool) corev1.ConditionStatus {
