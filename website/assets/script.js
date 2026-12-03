@@ -252,6 +252,36 @@
     });
   });
 
+  // Launch video. The hero stays a theme-aware still; the video is dark-only
+  // and carries a score, so it only ever plays on request, with sound, in a
+  // modal. Phones in portrait get the 9:16 cut. Without JS (or <dialog>) the
+  // link simply opens the 16:9 file.
+  var launchDialog = document.querySelector('[data-launch-dialog]');
+  if (launchDialog && typeof launchDialog.showModal === 'function') {
+    var launchVideo = launchDialog.querySelector('video');
+    var portrait = window.matchMedia('(max-aspect-ratio: 3/4)');
+    document.querySelectorAll('[data-launch-open]').forEach(function (link) {
+      link.addEventListener('click', function (event) {
+        event.preventDefault();
+        var vertical = portrait.matches;
+        var src = vertical ? link.getAttribute('data-src-vertical') : link.getAttribute('href');
+        if (launchVideo.getAttribute('src') !== src) {
+          launchVideo.poster = link.getAttribute(vertical ? 'data-poster-vertical' : 'data-poster');
+          launchVideo.src = src;
+        }
+        launchDialog.classList.toggle('is-vertical', vertical);
+        launchDialog.showModal();
+        var playing = launchVideo.play();
+        if (playing && playing.catch) playing.catch(function () {});
+      });
+    });
+    launchDialog.addEventListener('close', function () { launchVideo.pause(); });
+    // A click on the backdrop lands on the <dialog> itself (it has no padding).
+    launchDialog.addEventListener('click', function (event) {
+      if (event.target === launchDialog) launchDialog.close();
+    });
+  }
+
   // Demo videos. The markup deliberately carries no autoplay attribute: these
   // replaced auto-looping GIFs, which had no way to stop them, and a visitor
   // who has asked for reduced motion should not be handed the same thing in a

@@ -42,9 +42,15 @@
     <div class="hero-shot reveal">
       <img class="theme-shot theme-shot-dark" src="/assets/home-hero.png" width="2228" height="1000" alt="kute all-namespaces view with a CrashLoopBackOff pod sorted above collapsed healthy namespaces">
       <img class="theme-shot theme-shot-light" src="/assets/home-hero-light.png" width="2228" height="1000" alt="kute all-namespaces view in the light theme with a CrashLoopBackOff pod sorted above collapsed healthy namespaces">
+      <a class="hero-play" href="https://github.com/kute-dev/kute/releases/download/launch-video/launch.mp4" data-launch-open data-src-vertical="https://github.com/kute-dev/kute/releases/download/launch-video/launch-vertical.mp4" data-poster="/assets/launch-poster.jpg" data-poster-vertical="/assets/launch-poster-vertical.jpg"><span class="hero-play-icon" aria-hidden="true">▶</span>Watch the 47-second tour</a>
     </div>
   </div>
 </header>
+
+<dialog class="launch-dialog" data-launch-dialog aria-label="kute launch video">
+  <form method="dialog"><button class="launch-close" aria-label="Close video">×</button></form>
+  <video controls playsinline preload="none"></video>
+</dialog>
 
 <section class="explore" id="explore">
   <div class="wrap">
