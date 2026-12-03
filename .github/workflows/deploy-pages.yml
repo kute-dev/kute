@@ -47,15 +47,17 @@ jobs:
           rm -rf _site/pages _site/templates _site/dist _site/site.json
           cp -r website/dist/. _site/
           cp docs/assets/demos/*.mp4 docs/assets/demos/*.png docs/assets/shots/home-*.png _site/assets/
-      - name: Cache-bust demo recordings
+      - name: Cache-bust assets
         # GitHub Pages doesn't let us set Cache-Control, so a re-recorded clip
-        # keeping the same filename would otherwise stay stuck in visitors'
-        # browser caches. Tag each reference with the commit SHA so every
-        # deploy that touches one forces a fresh fetch. Every page is rewritten
-        # rather than a named one: naming the page is how this got missed when
-        # the recordings moved off demo.html, and a page with no <video> is a
-        # no-op here.
-        run: sed -i -E "s/(\.mp4|(home|demo)-[a-z-]+\.png)\"/\1?v=${GITHUB_SHA}\"/g" _site/*.html
+        # or an edited stylesheet keeping the same filename would otherwise
+        # stay stuck in visitors' browser caches. Tag each reference with the
+        # commit SHA so every deploy forces a fresh fetch. styles.css and
+        # script.js are included because new markup shipped against a cached
+        # old stylesheet renders unstyled (the hero's launch-video button did).
+        # Every page is rewritten rather than a named one: naming the page is
+        # how this got missed when the recordings moved off demo.html, and a
+        # page with none of these references is a no-op here.
+        run: sed -i -E "s#(/assets/(styles\.css|script\.js)|\.mp4|\.jpg|(home|demo)-[a-z-]+\.png)\"#\1?v=${GITHUB_SHA}\"#g" _site/*.html
       - name: Upload artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
