@@ -42,8 +42,10 @@ func TestNoMetricsServerRendersUnknown(t *testing.T) {
 		a.filterTo(t, "api-")
 		a.Enter()
 		a.WaitLoaded(Settle)
-		// §5a's CPU/MEM bars: "usage / limit", both unknown.
-		a.WaitForAll(Settle, "CPU", "MEM", noMetrics)
+		// §5a's CPU/MEM line. The api fixture sets no limits, so each metric
+		// renders its usage plainly beside "no limit" instead of a bar — and
+		// with no metrics-server that usage must read unknown, never 0m/0Mi.
+		a.WaitForAll(Settle, "CPU – · no limit", "MEM – · no limit")
 		a.Esc()
 		a.WaitFor("api-", Settle)
 		a.Esc()
