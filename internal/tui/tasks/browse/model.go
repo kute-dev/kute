@@ -628,7 +628,8 @@ type Model struct {
 	// originKind/originName name the row whose filtered child view (a
 	// Deployment/StatefulSet/DaemonSet's pods, openDeploymentPods/
 	// openStatefulSetPods/openDaemonSetPods; a Helm release's objects,
-	// openReleaseObjects) is currently showing — when originName is
+	// openReleaseObjects; a Namespaces row's Pods, openSelectedNamespacePods)
+	// is currently showing — when originName is
 	// non-empty, esc jumps back to that row on originKind instead of popping
 	// the task stack, and Header()'s breadcrumb names it. Cleared by every
 	// navigation path that isn't "back to the origin row" (see clearOrigin)
@@ -1267,7 +1268,7 @@ func (m *Model) switchNamespace(namespace string) tea.Cmd {
 		return nil
 	}
 	query, active, focused := m.filterInput.Value(), m.filterActive, m.filterListFocused
-	if m.originName != "" {
+	if m.originName != "" && m.originKind != kube.KindNamespace {
 		// An owner's child view (openOwnedPods) is scoped by owner refs, not
 		// the query, and resetAndLoad drops that scope along with the
 		// breadcrumb's origin segment. A query typed inside it narrowed one

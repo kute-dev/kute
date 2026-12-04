@@ -75,10 +75,12 @@ func (m Model) Header() tui.HeaderState {
 			tui.Crumb{Text: nsText, Style: nsStyle},
 		)
 	}
-	if m.originName != "" {
+	if m.originName != "" && m.originKind != kube.KindNamespace {
 		// esc-back-to-origin (deployments.go's openDeploymentPods, helm.go's
 		// openReleaseObjects): names the owning row between the namespace
-		// and kind segments, e.g. "… › nva-stage › my-deploy › Pods".
+		// and kind segments, e.g. "… › nva-stage › my-deploy › Pods". A
+		// Namespaces-row origin (namespaces.go) is already the namespace
+		// segment, so naming it again would only repeat it.
 		crumbs = append(crumbs,
 			tui.Crumb{Text: " › ", Style: ghost},
 			tui.Crumb{Text: m.originName, Style: dim},

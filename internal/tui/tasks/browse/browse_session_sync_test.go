@@ -1,9 +1,11 @@
 package browse
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kute-dev/kute/internal/kube"
@@ -181,6 +183,43 @@ func TestOpenNamespacePodsSyncsSessionLocation(t *testing.T) {
 	}
 	if got := session.State.PerContext[session.Location.Context].RecentNamespaces; len(got) == 0 || got[0] != "prod" {
 		t.Fatalf("expected prod recorded as the most recent namespace, got %v", got)
+	}
+}
+
+// TestEscFromNamespacePodsReturnsToNamespaces: esc on the Pods view a
+// Namespaces row's ↵ opened walks back to the Namespaces list with that row
+// selected, keeping the namespace the ↵ picked — one level, like a
+// workload's ↵ → Pods.
+func TestEscFromNamespacePodsReturnsToNamespaces(t *testing.T) {
+	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{
+		kube.KindNamespace: {namespace("default"), namespace("prod")},
+		kube.KindPod:       {pod("prod", "api-abc123")},
+	}}
+	session := newSession()
+	session.Location.Kind = kube.KindNamespace
+	session.State.PerContext = map[string]state.PerContext{}
+	m := New(Config{Session: session, Lister: lister})
+	m.SetSize(120, 36)
+	m = step(t, m, m.Init()())
+
+	m = step(t, m, tea.KeyPressMsg{Text: "down"}) // "default" -> "prod"
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "n prod › g Pods") {
+		t.Fatalf("expected the namespace named once in the breadcrumb, got:\n%s", m.View().Content)
+	}
+
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEscape, Text: "esc"})
+	if m.kind != kube.KindNamespace || session.Location.Kind != kube.KindNamespace {
+		t.Fatalf("expected esc back to Namespaces, got browse=%s session=%s", m.kind, session.Location.Kind)
+	}
+	if session.Location.Namespace != "prod" {
+		t.Fatalf("expected the picked namespace kept, got %q", session.Location.Namespace)
+	}
+	if row, ok := m.selectedRow(); !ok || row.Name != "prod" {
+		t.Fatalf("expected the prod row reselected, got %+v (ok=%v)", row, ok)
+	}
+	if m.originName != "" {
+		t.Fatalf("expected the origin cleared after walking back, got %q", m.originName)
 	}
 }
 
