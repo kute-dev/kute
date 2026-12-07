@@ -7,12 +7,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kute-dev/kute/internal/config"
 	"github.com/kute-dev/kute/internal/kube"
 	"github.com/kute-dev/kute/internal/resources"
+	"github.com/kute-dev/kute/internal/tui"
 	"github.com/kute-dev/kute/internal/tui/actions"
 )
 
@@ -851,4 +853,128 @@ func TestShiftSNoopsWithoutScheduleWired(t *testing.T) {
 	if next.kind != kube.KindCronJob {
 		t.Fatalf("expected kind to stay CronJob, got %s", next.kind)
 	}
+}
+
+// imagePullJob is a Job whose one container's image can't be pulled — the
+// case 24a on a Job row exists for.
+func imagePullJob(ns, name string) *batchv1.Job {
+	j := jobObj(ns, name)
+	j.Spec.Template.Spec.Containers = []corev1.Container{{Name: "migrate", Image: "registry.example/migrate:1.4.0-typo"}}
+	j.Status = batchv1.JobStatus{Active: 1}
+	return j
+}
+
+func newJobSetImageModel(t *testing.T, mut *fakeMutator, prod bool, objs ...runtime.Object) Model {
+	t.Helper()
+	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{kube.KindJob: objs}}
+	session := newSession()
+	if prod {
+		session.Config = config.Config{ProdContexts: []string{session.Location.Context}}
+	}
+	session.Location.Kind = kube.KindJob
+	m := New(Config{Session: session, Lister: lister, Mutator: mut})
+	m.SetSize(120, 36)
+	return step(t, m, m.load()())
+}
+
+// retypeTag clears the set-image buffer and types tag.
+func retypeTag(t *testing.T, m Model, tag string) Model {
+	t.Helper()
+	for range len(m.pendingSetImage.input.Value()) {
+		m = step(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	}
+	for _, r := range tag {
+		m = step(t, m, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	return m
+}
+
+// TestIOnJobStagesRerunWithNewImage pins 24a on a Job row: a Job's pod
+// template is immutable, so ↵ never issues a set-image patch — it closes
+// the panel and stages §37c's rerun carrying the new image, and create
+// (the default) clones with that image.
+func TestIOnJobStagesRerunWithNewImage(t *testing.T) {
+	mut := &fakeMutator{}
+	m := newJobSetImageModel(t, mut, false, imagePullJob("default", "migrate"))
+
+	if !keybarHas(m.Keybar(), "i", "set image") {
+		t.Fatalf("Jobs keybar = %+v, want the set-image hint", m.Keybar())
+	}
+	m = step(t, m, tea.KeyPressMsg{Text: "i"})
+	if m.pendingSetImage == nil || m.pendingSetImage.input.Value() != "1.4.0-typo" {
+		t.Fatalf("expected 'i' on a Job to open prefilled to its tag, got %+v", m.pendingSetImage)
+	}
+	if got := m.Keybar().RightNote; !strings.Contains(got, "can't change in place") {
+		t.Fatalf("set-image RightNote on a Job = %q, want the immutability note", got)
+	}
+	m = retypeTag(t, m, "1.4.0")
+	if got := m.Render(); !strings.Contains(got, "rerun job/migrate with migrate=registry.example/migrate:1.4.0 -n default") {
+		t.Fatalf("Job will-run strip missing the rerun line:\n%s", got)
+	}
+
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	if len(mut.setImages) != 0 {
+		t.Fatalf("a Job must never be patched in place, setImages = %v", mut.setImages)
+	}
+	if m.pendingSetImage != nil || m.pendingJobRerun == nil {
+		t.Fatalf("expected ↵ to hand off from the panel to the staged rerun")
+	}
+	kb := m.Keybar()
+	if kb.PillText != "RERUN" || !strings.Contains(kb.RightNote, "migrate-rerun-1") || !strings.Contains(kb.RightNote, "with image migrate=registry.example/migrate:1.4.0") {
+		t.Fatalf("staged rerun keybar = %+v, want RERUN naming the clone and its new image", kb)
+	}
+
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	want := "default/migrate->migrate-rerun-1 migrate=registry.example/migrate:1.4.0"
+	if len(mut.retriedJobs) != 1 || mut.retriedJobs[0] != want {
+		t.Fatalf("retriedJobs = %v, want [%q]", mut.retriedJobs, want)
+	}
+}
+
+// TestIOnJobReplaceCarriesImageThroughConfirm: the replace branch keeps its
+// own destructive confirm, and the confirmed replace bakes in the image.
+func TestIOnJobReplaceCarriesImageThroughConfirm(t *testing.T) {
+	mut := &fakeMutator{}
+	m := newJobSetImageModel(t, mut, false, imagePullJob("default", "migrate"))
+	m = step(t, m, tea.KeyPressMsg{Text: "i"})
+	m = retypeTag(t, m, "1.4.0")
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	if !m.actions.Active() || m.actions.Tier() != actions.TierInline {
+		t.Fatalf("expected replace to reach the inline confirm, tier=%v", m.actions.Tier())
+	}
+	if got := m.Keybar().RightNote; !strings.Contains(got, "with image migrate=registry.example/migrate:1.4.0") {
+		t.Fatalf("replace confirm will-run = %q, want the new image named", got)
+	}
+	m = step(t, m, tea.KeyPressMsg{Text: "y"})
+	want := "default/migrate migrate=registry.example/migrate:1.4.0"
+	if len(mut.replacedJobs) != 1 || mut.replacedJobs[0] != want {
+		t.Fatalf("replacedJobs = %v, want [%q]", mut.replacedJobs, want)
+	}
+}
+
+// TestIOnJobUnchangedImageDoesNothing: re-entering the current tag stages
+// nothing — R is the way to rerun a Job as-is.
+func TestIOnJobUnchangedImageDoesNothing(t *testing.T) {
+	m := newJobSetImageModel(t, &fakeMutator{}, false, imagePullJob("default", "migrate"))
+	m = step(t, m, tea.KeyPressMsg{Text: "i"})
+	if got := m.Render(); !strings.Contains(got, "R reruns it as-is") {
+		t.Fatalf("Job unchanged-image message missing:\n%s", got)
+	}
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter, Text: "enter"})
+	if m.pendingSetImage == nil || m.pendingJobRerun != nil {
+		t.Fatal("↵ on an unchanged Job image must neither close the panel nor stage a rerun")
+	}
+}
+
+func keybarHas(kb tui.Keybar, key, label string) bool {
+	for _, g := range kb.Groups {
+		for _, h := range g {
+			if h.Key == key && h.Label == label {
+				return true
+			}
+		}
+	}
+	return false
 }

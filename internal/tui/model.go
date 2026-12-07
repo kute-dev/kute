@@ -53,14 +53,16 @@ type TaskScope struct {
 	// Replicas is the target replica count for a "scale" verb (17b). Unset
 	// (0) for every other verb.
 	Replicas int32
-	// Container is the target container name for a "set-image" verb (24a).
-	// Empty for every other verb.
+	// Container is the target container name for a "set-image" verb (24a),
+	// and for a "job-retry"/"job-replace" that carries a new image (24a on a
+	// Job row — actions.JobImageOverride). Empty for every other verb.
 	Container string
 	// InitContainer selects spec.initContainers rather than spec.containers
-	// for a "set-image" verb. False for every other verb.
+	// for a "set-image" verb or an image-carrying rerun. False otherwise.
 	InitContainer bool
-	// Image is the target image ref for a "set-image" verb (24a). Empty for
-	// every other verb.
+	// Image is the target image ref for a "set-image" verb (24a), or a
+	// rerun's new image — empty means the rerun keeps the Job's own
+	// template. Empty for every other verb.
 	Image string
 	// Resources is the changed container resource fields for a
 	// "set-resources" verb (25a). Container names which container these

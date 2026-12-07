@@ -284,10 +284,19 @@ func (m Model) setImageWillRunStrip(theme tui.Theme, width int) string {
 		left = fill.Foreground(theme.Good).Render(t.message)
 	case t.unchanged():
 		message := "same image — apply is a no-op; use rollout restart"
-		if t.kind == kube.KindCronJob {
+		switch t.kind {
+		case kube.KindCronJob:
 			message = "same image — apply is a no-op"
+		case kube.KindJob:
+			message = "same image — nothing to change; R reruns it as-is"
 		}
 		left = label.Render("will run") + fill.Render(" ") + cmd.Render(message)
+	case t.kind == kube.KindJob:
+		// A Job's template is immutable: ↵ stages §37c's rerun, whose own
+		// will-run line then names the exact create/replace command.
+		c := t.activeContainer()
+		left = label.Render("will run") + fill.Render(" ") + cmd.Render(fmt.Sprintf("rerun job/%s with %s=%s -n %s", t.name, c.Name, t.composedImage(), t.namespace))
+		right = warn.Render("a job's pod template can't change · ↵ picks create or replace")
 	default:
 		left = label.Render("will run") + fill.Render(" ") + cmd.Render(kube.SetImageCommandString(t.kind, t.namespace, t.name, t.activeContainer().Name, t.composedImage()))
 		if m.actions.Active() {

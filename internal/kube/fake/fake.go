@@ -498,7 +498,7 @@ func (c *Cluster) RolloutRestart(_ context.Context, kind kube.ResourceKind, name
 // stripping the real implementation uses (so the two never drift), and
 // append the clone rather than mutating anything — the source Job is left
 // untouched.
-func (c *Cluster) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time) error {
+func (c *Cluster) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time, image *kube.JobImageOverride) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, obj := range c.objects[kube.KindJob] {
@@ -524,6 +524,9 @@ func (c *Cluster) RetryJob(_ context.Context, namespace, name, newName, creator 
 			},
 			Spec: *kube.CloneJobSpec(&job.Spec),
 		}
+		if err := kube.ApplyJobImageOverride(&clone.Spec, image); err != nil {
+			return err
+		}
 		c.objects[kube.KindJob] = append(c.objects[kube.KindJob], clone)
 		c.notify(kube.KindJob)
 		return nil
@@ -535,7 +538,7 @@ func (c *Cluster) RetryJob(_ context.Context, namespace, name, newName, creator 
 // same-name replacement built from the removed Job's own spec — keeping
 // OwnerReferences/annotations, unlike RetryJob's deliberately-detached
 // clone.
-func (c *Cluster) ReplaceJob(_ context.Context, namespace, name string) error {
+func (c *Cluster) ReplaceJob(_ context.Context, namespace, name string, image *kube.JobImageOverride) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	objs := c.objects[kube.KindJob]
@@ -553,6 +556,9 @@ func (c *Cluster) ReplaceJob(_ context.Context, namespace, name string) error {
 				OwnerReferences: job.OwnerReferences,
 			},
 			Spec: *kube.CloneJobSpec(&job.Spec),
+		}
+		if err := kube.ApplyJobImageOverride(&replacement.Spec, image); err != nil {
+			return err
 		}
 		c.objects[kube.KindJob] = append(append(objs[:i:i], objs[i+1:]...), replacement)
 		c.notify(kube.KindJob)

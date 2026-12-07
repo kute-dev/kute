@@ -305,20 +305,29 @@ func (f *fakeMutator) RenewCertificate(_ context.Context, namespace, name string
 	return nil
 }
 
-func (f *fakeMutator) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time) error {
+func (f *fakeMutator) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time, image *kube.JobImageOverride) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.retriedJobs = append(f.retriedJobs, namespace+"/"+name+"->"+newName)
+	f.retriedJobs = append(f.retriedJobs, namespace+"/"+name+"->"+newName+jobImageNote(image))
 	return nil
 }
 
-func (f *fakeMutator) ReplaceJob(_ context.Context, namespace, name string) error {
+func (f *fakeMutator) ReplaceJob(_ context.Context, namespace, name string, image *kube.JobImageOverride) error {
 	if f.err != nil {
 		return f.err
 	}
-	f.replacedJobs = append(f.replacedJobs, namespace+"/"+name)
+	f.replacedJobs = append(f.replacedJobs, namespace+"/"+name+jobImageNote(image))
 	return nil
+}
+
+// jobImageNote renders a rerun's image override for retriedJobs/
+// replacedJobs — "" when the rerun keeps the Job's own template.
+func jobImageNote(o *kube.JobImageOverride) string {
+	if o == nil {
+		return ""
+	}
+	return " " + o.Container + "=" + o.Image
 }
 
 func (f *fakeMutator) SetJobSuspend(_ context.Context, namespace, name string, suspend bool) error {

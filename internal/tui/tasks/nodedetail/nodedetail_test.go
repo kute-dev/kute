@@ -555,10 +555,12 @@ func (f *fakeMutator) RequestArgoSync(_ context.Context, kind kube.ResourceKind,
 func (f *fakeMutator) RenewCertificate(_ context.Context, namespace, name string) error {
 	return nil
 }
-func (f *fakeMutator) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time) error {
+func (f *fakeMutator) RetryJob(_ context.Context, namespace, name, newName, creator string, at time.Time, _ *kube.JobImageOverride) error {
 	return nil
 }
-func (f *fakeMutator) ReplaceJob(_ context.Context, namespace, name string) error { return nil }
+func (f *fakeMutator) ReplaceJob(_ context.Context, namespace, name string, _ *kube.JobImageOverride) error {
+	return nil
+}
 func (f *fakeMutator) SetJobSuspend(_ context.Context, namespace, name string, suspend bool) error {
 	return nil
 }

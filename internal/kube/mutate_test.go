@@ -141,7 +141,7 @@ func TestRetryJobClonesSpecIntoNewJob(t *testing.T) {
 	c, cs := newTestCluster(job)
 
 	stagedAt := time.Date(2026, 3, 4, 2, 0, 0, 0, time.UTC)
-	if err := c.RetryJob(t.Context(), "default", "batch-1", "batch-1-retry-123", "operator@example.com", stagedAt); err != nil {
+	if err := c.RetryJob(t.Context(), "default", "batch-1", "batch-1-retry-123", "operator@example.com", stagedAt, nil); err != nil {
 		t.Fatalf("RetryJob: %v", err)
 	}
 
@@ -206,7 +206,7 @@ func TestRetryJobStripsCronJobAssociation(t *testing.T) {
 		},
 	}
 	c, cs := newTestCluster(job)
-	if err := c.RetryJob(t.Context(), "default", "report-nightly-1", "report-nightly-1-rerun-1", "you", time.Now()); err != nil {
+	if err := c.RetryJob(t.Context(), "default", "report-nightly-1", "report-nightly-1-rerun-1", "you", time.Now(), nil); err != nil {
 		t.Fatalf("RetryJob: %v", err)
 	}
 	clone, err := cs.BatchV1().Jobs("default").Get(t.Context(), "report-nightly-1-rerun-1", metav1.GetOptions{})
@@ -239,7 +239,7 @@ func TestRetryJobStripsHelmHookIdentity(t *testing.T) {
 		},
 	}
 	c, cs := newTestCluster(job)
-	if err := c.RetryJob(t.Context(), "default", "migrate", "migrate-rerun-1", "you", time.Now()); err != nil {
+	if err := c.RetryJob(t.Context(), "default", "migrate", "migrate-rerun-1", "you", time.Now(), nil); err != nil {
 		t.Fatalf("RetryJob: %v", err)
 	}
 	clone, err := cs.BatchV1().Jobs("default").Get(t.Context(), "migrate-rerun-1", metav1.GetOptions{})
@@ -259,10 +259,10 @@ func TestRetryJobStripsHelmHookIdentity(t *testing.T) {
 func TestRetryJobRejectsEmptyNames(t *testing.T) {
 	t.Parallel()
 	c, _ := newTestCluster(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "batch-1", Namespace: "default"}})
-	if err := c.RetryJob(t.Context(), "default", "", "batch-1-retry-123", "you", time.Now()); err == nil {
+	if err := c.RetryJob(t.Context(), "default", "", "batch-1-retry-123", "you", time.Now(), nil); err == nil {
 		t.Fatalf("expected an error for an empty source name")
 	}
-	if err := c.RetryJob(t.Context(), "default", "batch-1", "", "you", time.Now()); err == nil {
+	if err := c.RetryJob(t.Context(), "default", "batch-1", "", "you", time.Now(), nil); err == nil {
 		t.Fatalf("expected an error for an empty target name")
 	}
 }
@@ -289,7 +289,7 @@ func TestReplaceJobDeletesThenRecreatesUnderSameName(t *testing.T) {
 		Status: batchv1.JobStatus{Failed: 1},
 	}
 	c, cs := newTestCluster(job)
-	if err := c.ReplaceJob(t.Context(), "default", "migrate-schema-v42"); err != nil {
+	if err := c.ReplaceJob(t.Context(), "default", "migrate-schema-v42", nil); err != nil {
 		t.Fatalf("ReplaceJob: %v", err)
 	}
 	replacement, err := cs.BatchV1().Jobs("default").Get(t.Context(), "migrate-schema-v42", metav1.GetOptions{})
@@ -307,8 +307,73 @@ func TestReplaceJobDeletesThenRecreatesUnderSameName(t *testing.T) {
 func TestReplaceJobRejectsEmptyName(t *testing.T) {
 	t.Parallel()
 	c, _ := newTestCluster(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "batch-1", Namespace: "default"}})
-	if err := c.ReplaceJob(t.Context(), "default", ""); err == nil {
+	if err := c.ReplaceJob(t.Context(), "default", "", nil); err == nil {
 		t.Fatalf("expected an error for an empty name")
+	}
+}
+
+// imageJob is a two-container Job (main + init) for the image-override tests.
+func imageJob() *batchv1.Job {
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "migrate", Namespace: "default"},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "setup", Image: "setup:1"}},
+			Containers:     []corev1.Container{{Name: "app", Image: "app:typo"}},
+		}}},
+	}
+}
+
+// TestRetryJobAppliesImageOverride pins 24a-on-a-Job's write: the clone
+// carries the new image, the source Job keeps its own.
+func TestRetryJobAppliesImageOverride(t *testing.T) {
+	t.Parallel()
+	c, cs := newTestCluster(imageJob())
+	o := &JobImageOverride{Container: "app", Image: "app:1.0"}
+	if err := c.RetryJob(t.Context(), "default", "migrate", "migrate-rerun-1", "you", time.Now(), o); err != nil {
+		t.Fatalf("RetryJob: %v", err)
+	}
+	clone, err := cs.BatchV1().Jobs("default").Get(t.Context(), "migrate-rerun-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("Get clone: %v", err)
+	}
+	if got := clone.Spec.Template.Spec.Containers[0].Image; got != "app:1.0" {
+		t.Errorf("clone image = %q, want app:1.0", got)
+	}
+	src, _ := cs.BatchV1().Jobs("default").Get(t.Context(), "migrate", metav1.GetOptions{})
+	if got := src.Spec.Template.Spec.Containers[0].Image; got != "app:typo" {
+		t.Errorf("source image = %q, want it untouched", got)
+	}
+}
+
+func TestReplaceJobAppliesInitContainerImageOverride(t *testing.T) {
+	t.Parallel()
+	c, cs := newTestCluster(imageJob())
+	o := &JobImageOverride{Container: "setup", Image: "setup:2", InitContainer: true}
+	if err := c.ReplaceJob(t.Context(), "default", "migrate", o); err != nil {
+		t.Fatalf("ReplaceJob: %v", err)
+	}
+	got, err := cs.BatchV1().Jobs("default").Get(t.Context(), "migrate", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("Get replacement: %v", err)
+	}
+	if img := got.Spec.Template.Spec.InitContainers[0].Image; img != "setup:2" {
+		t.Errorf("replacement init image = %q, want setup:2", img)
+	}
+}
+
+// TestReplaceJobUnknownContainerDeletesNothing: a bad override is caught
+// before the delete, so it can never leave the user with no Job at all.
+func TestReplaceJobUnknownContainerDeletesNothing(t *testing.T) {
+	t.Parallel()
+	c, cs := newTestCluster(imageJob())
+	o := &JobImageOverride{Container: "nope", Image: "x:1"}
+	if err := c.ReplaceJob(t.Context(), "default", "migrate", o); err == nil {
+		t.Fatal("expected an error for an unknown container")
+	}
+	for _, a := range cs.Actions() {
+		if a.GetVerb() == "delete" {
+			t.Fatalf("expected no delete, got %v", a)
+		}
 	}
 }
 
@@ -1049,7 +1114,7 @@ func replaceTestJob() *batchv1.Job {
 func TestReplaceJobDeletesInBackgroundWithUIDPrecondition(t *testing.T) {
 	t.Parallel()
 	c, cs := newTestCluster(replaceTestJob())
-	if err := c.ReplaceJob(t.Context(), "default", "migrate"); err != nil {
+	if err := c.ReplaceJob(t.Context(), "default", "migrate", nil); err != nil {
 		t.Fatalf("ReplaceJob: %v", err)
 	}
 	var verbs []string
@@ -1086,7 +1151,7 @@ func TestReplaceJobWaitsAndNeverCreatesOverALingeringJob(t *testing.T) {
 	cs.PrependReactor("get", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, lingering, nil
 	})
-	err := c.ReplaceJob(t.Context(), "default", "migrate")
+	err := c.ReplaceJob(t.Context(), "default", "migrate", nil)
 	if err == nil || !strings.Contains(err.Error(), "original deleted, replacement not created") {
 		t.Fatalf("ReplaceJob err = %v, want an explicit not-created error", err)
 	}
@@ -1106,7 +1171,7 @@ func TestReplaceJobReportsARecreateFailureExplicitly(t *testing.T) {
 	cs.PrependReactor("create", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewAlreadyExists(batchv1.Resource("jobs"), "migrate")
 	})
-	err := c.ReplaceJob(t.Context(), "default", "migrate")
+	err := c.ReplaceJob(t.Context(), "default", "migrate", nil)
 	if err == nil || !strings.Contains(err.Error(), "original deleted, recreate failed") || !apierrors.IsAlreadyExists(err) {
 		t.Fatalf("ReplaceJob err = %v, want a wrapped AlreadyExists naming the lost original", err)
 	}

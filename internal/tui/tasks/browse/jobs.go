@@ -235,7 +235,7 @@ func (m Model) jobKeybarGroup() []tui.KeyHint {
 	if row, ok := m.selectedRow(); ok && row.Suspended {
 		suspend.Label = "resume"
 	}
-	hints := []tui.KeyHint{verbs.JobRetry.Hint()}
+	hints := []tui.KeyHint{verbs.JobRetry.Hint(), verbs.SetImage.Hint()}
 	if m.openLogs != nil {
 		hints = append(hints, verbs.Logs.Hint())
 	}

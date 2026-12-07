@@ -27,6 +27,10 @@ type Rerun struct {
 	// the raw Pod data classifying it needs (browse's Jobs list keeps only
 	// the curated pod map, so it always passes "").
 	Diagnostic string
+	// Image, when non-nil, is the new container image the rerun bakes into
+	// its pod template — set when 24a's set-image panel on a Job row hands
+	// off here, since a Job's own template can't be patched.
+	Image *kube.JobImageOverride
 }
 
 // StageRerun stages the create-default choice for namespace/name. taken
@@ -65,9 +69,28 @@ func (r *Rerun) Key(press string) Outcome {
 // Command is the staged choice's own will-run command.
 func (r Rerun) Command() string {
 	if r.Choice == resources.JobRerunCreate {
-		return kube.JobRetryCommandString(r.Namespace, r.Name, r.NewName)
+		return kube.JobRetryCommandString(r.Namespace, r.Name, r.NewName) + kube.JobImageOverrideSuffix(r.Image)
 	}
-	return kube.JobReplaceCommandString(r.Namespace, r.Name)
+	return kube.JobReplaceCommandString(r.Namespace, r.Name) + kube.JobImageOverrideSuffix(r.Image)
+}
+
+// imageScope copies r.Image into scope's Container/Image/InitContainer —
+// the fields actions.JobImageOverride reads back at execute time.
+func (r Rerun) imageScope(scope tui.TaskScope) tui.TaskScope {
+	if r.Image != nil {
+		scope.Container = r.Image.Container
+		scope.Image = r.Image.Image
+		scope.InitContainer = r.Image.InitContainer
+	}
+	return scope
+}
+
+// labelSuffix names the new image in a rerun's result line.
+func (r Rerun) labelSuffix() string {
+	if r.Image == nil {
+		return ""
+	}
+	return fmt.Sprintf(" with %s=%s", r.Image.Container, r.Image.Image)
 }
 
 // Action is the request a commit hands to Controller.Begin: create executes
@@ -77,21 +100,21 @@ func (r Rerun) Action(prod bool, creator string, now time.Time) (actions.Request
 	if r.Choice == resources.JobRerunCreate {
 		return actions.Request{Verb: verbs.JobRetry, Prod: prod}, tui.TaskAction{
 			ID:    "job-retry-" + r.Namespace + "/" + r.Name,
-			Label: "Rerun " + r.Name,
-			Scope: tui.TaskScope{
+			Label: "Rerun " + r.Name + r.labelSuffix(),
+			Scope: r.imageScope(tui.TaskScope{
 				ResourceKind: string(kube.KindJob), ResourceName: r.Name,
 				Namespace: r.Namespace, Verb: "job-retry", IsMutating: true,
 				NewName: r.NewName, TriggerCreator: creator, StagedAt: now,
-			},
+			}),
 		}
 	}
 	return actions.Request{Verb: verbs.JobReplace, Prod: prod}, tui.TaskAction{
 		ID:    "job-replace-" + r.Namespace + "/" + r.Name,
-		Label: fmt.Sprintf("Replace %s?", r.Name),
-		Scope: tui.TaskScope{
+		Label: fmt.Sprintf("Replace %s%s?", r.Name, r.labelSuffix()),
+		Scope: r.imageScope(tui.TaskScope{
 			ResourceKind: string(kube.KindJob), ResourceName: r.Name,
 			Namespace: r.Namespace, Verb: "job-replace", IsMutating: true,
-		},
+		}),
 	}
 }
 
@@ -123,11 +146,11 @@ func (r Rerun) Keybar() tui.Keybar {
 // passes through the controller at TierNone, so this only renders on the
 // defensive path every verb's confirm note covers.
 func RetryWillRunLine(scope tui.TaskScope) string {
-	return "will run: " + kube.JobRetryCommandString(scope.Namespace, scope.ResourceName, scope.NewName)
+	return "will run: " + kube.JobRetryCommandString(scope.Namespace, scope.ResourceName, scope.NewName) + kube.JobImageOverrideSuffix(actions.JobImageOverride(scope))
 }
 
 // ReplaceWillRunLine is job-replace's confirm "will run: ..." line — the
 // inline y/N's note and the PROD type-the-name modal's detail.
 func ReplaceWillRunLine(scope tui.TaskScope) string {
-	return "will run: " + kube.JobReplaceCommandString(scope.Namespace, scope.ResourceName)
+	return "will run: " + kube.JobReplaceCommandString(scope.Namespace, scope.ResourceName) + kube.JobImageOverrideSuffix(actions.JobImageOverride(scope))
 }

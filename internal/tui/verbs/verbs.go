@@ -588,10 +588,13 @@ var (
 		Kinds: []kube.ResourceKind{kube.KindDeployment, kube.KindStatefulSet}, Mutating: true,
 	}
 	// SetImage is 24a's 'i' on a Deployment/StatefulSet/DaemonSet/CronJob row —
-	// TierNone outside PROD, one inline y/N in PROD (policy.go).
+	// TierNone outside PROD, one inline y/N in PROD (policy.go). On a Job row
+	// the same panel opens, but a Job's pod template is immutable, so its
+	// apply never runs this verb: it stages §37c's rerun (JobRetry/
+	// JobReplace) carrying the new image, and takes those verbs' policy.
 	SetImage = Verb{
 		ID: "set-image", Key: "i", Label: "set image",
-		Kinds: []kube.ResourceKind{kube.KindDeployment, kube.KindStatefulSet, kube.KindDaemonSet, kube.KindCronJob}, Mutating: true,
+		Kinds: []kube.ResourceKind{kube.KindDeployment, kube.KindStatefulSet, kube.KindDaemonSet, kube.KindCronJob, kube.KindJob}, Mutating: true,
 	}
 	// SetResources is 'r' on a Deployment/StatefulSet/DaemonSet row. Deployment
 	// rollout restart owns uppercase R; lowercase r remains distinct by case.

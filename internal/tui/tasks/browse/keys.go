@@ -73,14 +73,21 @@ func (m Model) Keybar() tui.Keybar {
 		// way (setimage_view.go's will-run strip shows the confirm-pending
 		// state).
 		t := m.pendingSetImage
-		hints := []tui.KeyHint{verbs.Open.HintAs("apply"), verbs.Move.HintAs("pick from history")}
+		apply := "apply"
+		if t.kind == kube.KindJob {
+			apply = "rerun with image"
+		}
+		hints := []tui.KeyHint{verbs.Open.HintAs(apply), verbs.Move.HintAs("pick from history")}
 		if len(t.containers) > 1 {
 			hints = append(hints, verbs.NextPanel.HintAs("container"))
 		}
 		hints = append(hints, verbs.SetImageFullRef.Hint(), verbs.Back.HintAs("cancel"))
 		rightNote := "watch the rollout in 9a"
-		if t.kind == kube.KindCronJob {
+		switch t.kind {
+		case kube.KindCronJob:
 			rightNote = "future jobs use the new image · running jobs unaffected"
+		case kube.KindJob:
+			rightNote = "jobs can't change in place · the new image goes into a rerun"
 		}
 		return tui.Keybar{
 			Pill:      tui.ModeBrowse,

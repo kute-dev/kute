@@ -709,6 +709,17 @@ func scheduleEdit(scope tui.TaskScope) kube.CronJobScheduleEdit {
 	}
 }
 
+// JobImageOverride is a "job-retry"/"job-replace" scope's optional new
+// image (24a on a Job row), carried in the same Container/Image/
+// InitContainer fields "set-image" uses — nil when the rerun keeps the
+// Job's own template unchanged.
+func JobImageOverride(scope tui.TaskScope) *kube.JobImageOverride {
+	if scope.Image == "" {
+		return nil
+	}
+	return &kube.JobImageOverride{Container: scope.Container, Image: scope.Image, InitContainer: scope.InitContainer}
+}
+
 // executeScope runs one action's mutation and returns its error — the
 // shared body both execute()'s single-target path and executeBulk's
 // per-target loop call, so a bulk-capable verb (§36c's marked-set suspend/
@@ -731,9 +742,9 @@ func executeScope(mutator kube.Mutator, scope tui.TaskScope) error {
 			scope.ResourceName, scope.Verb == "flux-suspend")
 	case "job-retry":
 		err = mutator.RetryJob(context.Background(),
-			scope.Namespace, scope.ResourceName, scope.NewName, scope.TriggerCreator, scope.StagedAt)
+			scope.Namespace, scope.ResourceName, scope.NewName, scope.TriggerCreator, scope.StagedAt, JobImageOverride(scope))
 	case "job-replace":
-		err = mutator.ReplaceJob(context.Background(), scope.Namespace, scope.ResourceName)
+		err = mutator.ReplaceJob(context.Background(), scope.Namespace, scope.ResourceName, JobImageOverride(scope))
 	case "job-suspend", "job-resume":
 		err = mutator.SetJobSuspend(context.Background(),
 			scope.Namespace, scope.ResourceName, scope.Verb == "job-suspend")

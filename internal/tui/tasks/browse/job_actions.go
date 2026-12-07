@@ -37,14 +37,22 @@ func (m *Model) beginJobRerun(row resources.Row) bool {
 	if m.kind != kube.KindJob || m.mutator == nil || m.state != tui.TaskStateReady {
 		return false
 	}
+	m.pendingJobRerun = m.stageJobRerun(row.Namespace, row.Name)
+	return true
+}
+
+// stageJobRerun stages the create-default choice for namespace/name against
+// every Job name the list holds — beginJobRerun's 'R' and 24a's set-image
+// hand-off (handOffSetImageToRerun) share it so both propose the same
+// collision-free rerun name.
+func (m *Model) stageJobRerun(namespace, name string) *jobactions.Rerun {
 	taken := make(map[string]bool, len(m.jobListSummaries))
 	for _, s := range m.jobListSummaries {
 		if s.Object != nil {
 			taken[s.Object.Name] = true
 		}
 	}
-	m.pendingJobRerun = jobactions.StageRerun(row.Namespace, row.Name, func(n string) bool { return taken[n] }, "")
-	return true
+	return jobactions.StageRerun(namespace, name, func(n string) bool { return taken[n] }, "")
 }
 
 // updateJobRerunKey routes keys while pendingJobRerun's preflight is

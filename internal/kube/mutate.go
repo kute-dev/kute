@@ -167,7 +167,11 @@ type Mutator interface {
 	// attribution TriggerCronJob stamps on a manual run) so
 	// resources.BuildJobListSummaries' SOURCE resolution reads the rerun as
 	// "manual · <creator>", never silently re-inheriting "cronjob/x".
-	RetryJob(ctx context.Context, namespace, name, newName, creator string, at time.Time) error
+	//
+	// image, when non-nil, swaps one container's image in the clone's pod
+	// template — the only way to "set image" on a Job, whose spec.template
+	// is immutable once created (24a on a Job row hands its buffer here).
+	RetryJob(ctx context.Context, namespace, name, newName, creator string, at time.Time, image *JobImageOverride) error
 	// ReplaceJob is §37c's "replace" choice: delete name, then create a new
 	// Job of the same name from the deleted Job's own spec — unlike RetryJob,
 	// this destroys the original (its Status, events, and §37b's own
@@ -177,7 +181,8 @@ type Mutator interface {
 	// one-liner this is equivalent to (the source is gone once deleted) —
 	// ReplaceCommandString documents the two-step recipe honestly instead of
 	// claiming one.
-	ReplaceJob(ctx context.Context, namespace, name string) error
+	// image is RetryJob's own optional override, applied to the replacement.
+	ReplaceJob(ctx context.Context, namespace, name string, image *JobImageOverride) error
 	// SetJobSuspend patches spec.suspend on a Job — same JSON body
 	// SetFluxSuspend uses, but through the typed clientset (KindJob has one;
 	// Flux's discovered CRDs don't), matching deleteResource/PatchMeta's
@@ -480,6 +485,38 @@ func CloneJobSpec(src *batchv1.JobSpec) *batchv1.JobSpec {
 	return spec
 }
 
+// JobImageOverride names one container's new image for a rerun (§37c via
+// 24a's set-image panel on a Job row). A Job's pod template is immutable,
+// so a new image only ever reaches a Job by being baked into a new one.
+type JobImageOverride struct {
+	Container string
+	Image     string
+	// InitContainer selects spec.initContainers (conventional init
+	// containers and native sidecars) rather than spec.containers.
+	InitContainer bool
+}
+
+// ApplyJobImageOverride sets o's container image on spec's pod template —
+// a nil o is a no-op. A container that isn't there is an error rather than
+// a silent rerun of the unchanged image. Exported so fake.Cluster applies
+// the identical rule.
+func ApplyJobImageOverride(spec *batchv1.JobSpec, o *JobImageOverride) error {
+	if o == nil {
+		return nil
+	}
+	containers := spec.Template.Spec.Containers
+	if o.InitContainer {
+		containers = spec.Template.Spec.InitContainers
+	}
+	for i := range containers {
+		if containers[i].Name == o.Container {
+			containers[i].Image = o.Image
+			return nil
+		}
+	}
+	return fmt.Errorf("container %q not found on the job's pod template", o.Container)
+}
+
 // StripRerunSourceAnnotations removes from a rerun clone's annotations
 // everything that ties it to where the source Job came from. A rerun is
 // always standalone (§37c doc comment on the Mutator interface): no CronJob
@@ -506,7 +543,7 @@ func StripRerunSourceAnnotations(annotations map[string]string) {
 // The clone is deliberately detached from any parent (no OwnerReferences),
 // so a manual retry of a CronJob-spawned Job becomes a standalone object
 // rather than something the CronJob's own history limit can silently GC.
-func (c *Cluster) RetryJob(ctx context.Context, namespace, name, newName, creator string, at time.Time) error {
+func (c *Cluster) RetryJob(ctx context.Context, namespace, name, newName, creator string, at time.Time, image *JobImageOverride) error {
 	if name == "" || newName == "" {
 		return fmt.Errorf("cannot retry job: empty name")
 	}
@@ -522,6 +559,9 @@ func (c *Cluster) RetryJob(ctx context.Context, namespace, name, newName, creato
 			Annotations: maps.Clone(old.Annotations),
 		},
 		Spec: *CloneJobSpec(&old.Spec),
+	}
+	if err := ApplyJobImageOverride(&clone.Spec, image); err != nil {
+		return err
 	}
 	if clone.Annotations == nil {
 		clone.Annotations = map[string]string{}
@@ -545,13 +585,19 @@ func (c *Cluster) RetryJob(ctx context.Context, namespace, name, newName, creato
 // annotations the source carried (a replace is meant to stand in for the
 // exact same object, not detach it) — only Retry's clone is deliberately
 // always standalone.
-func (c *Cluster) ReplaceJob(ctx context.Context, namespace, name string) error {
+func (c *Cluster) ReplaceJob(ctx context.Context, namespace, name string, image *JobImageOverride) error {
 	if name == "" {
 		return fmt.Errorf("cannot replace job: empty name")
 	}
 	jobs := c.clientset.BatchV1().Jobs(namespace)
 	old, err := jobs.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		return err
+	}
+	// Check the override against the source before deleting anything: a
+	// missing container must never leave the user with no Job at all.
+	spec := CloneJobSpec(&old.Spec)
+	if err := ApplyJobImageOverride(spec, image); err != nil {
 		return err
 	}
 	// Background propagation (not the Job default, orphan) so the old
@@ -576,7 +622,7 @@ func (c *Cluster) ReplaceJob(ctx context.Context, namespace, name string) error 
 			Annotations:     maps.Clone(old.Annotations),
 			OwnerReferences: old.OwnerReferences,
 		},
-		Spec: *CloneJobSpec(&old.Spec),
+		Spec: *spec,
 	}
 	delete(replacement.Annotations, "kubectl.kubernetes.io/last-applied-configuration")
 	if _, err := jobs.Create(ctx, replacement, metav1.CreateOptions{}); err != nil {
@@ -940,6 +986,17 @@ func FluxSuspendCommandString(kind ResourceKind, namespace, name string, suspend
 // actual Create call always agree.
 func JobRetryCommandString(namespace, name, newName string) string {
 	return fmt.Sprintf("kubectl create job %s --from=job/%s -n %s", newName, name, namespace)
+}
+
+// JobImageOverrideSuffix is the will-run lines' note for a rerun carrying a
+// new image — "" for none. Appended to JobRetryCommandString/
+// JobReplaceCommandString rather than spelled as a kubectl pipeline: no
+// kubectl one-liner clones a Job with a different image.
+func JobImageOverrideSuffix(o *JobImageOverride) string {
+	if o == nil {
+		return ""
+	}
+	return fmt.Sprintf(" · with image %s=%s", o.Container, o.Image)
 }
 
 // JobSuspendCommandString renders the kubectl patch kute actually issues for

@@ -144,9 +144,11 @@ func (t setImageTarget) unchanged() bool {
 
 // imageEditable reports whether kind takes 24a's set-image prompt —
 // Deployment, StatefulSet, DaemonSet, and CronJob: the four browse kinds with
-// a pod template `kubectl set image` can target.
+// a pod template `kubectl set image` can target — plus Job, whose template
+// is immutable: its apply stages §37c's rerun with the new image instead
+// (handOffSetImageToRerun).
 func imageEditable(kind kube.ResourceKind) bool {
-	return kind == kube.KindDeployment || kind == kube.KindStatefulSet || kind == kube.KindDaemonSet || kind == kube.KindCronJob
+	return kind == kube.KindDeployment || kind == kube.KindStatefulSet || kind == kube.KindDaemonSet || kind == kube.KindCronJob || kind == kube.KindJob
 }
 
 // beginSetImage opens 24a's panel for the selected row. ok is false when
@@ -264,6 +266,10 @@ func (m *Model) updateSetImageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if t.unchanged() {
 			return m, nil
 		}
+		if t.kind == kube.KindJob {
+			m.handOffSetImageToRerun(*t)
+			return m, nil
+		}
 		return m, m.commitSetImage(*t)
 	case verbs.NextPanel.Press():
 		if len(t.containers) > 1 {
@@ -357,6 +363,22 @@ func (m *Model) commitSetImage(t setImageTarget) tea.Cmd {
 			InitContainer: c.initContainer,
 		},
 	})
+}
+
+// handOffSetImageToRerun is 24a's apply on a Job row. The API server
+// rejects any change to a Job's spec.template ("field is immutable"), so
+// the new image can only reach a fresh Job: the panel closes and §37c's
+// staged create-vs-replace choice opens in its place carrying the override
+// — create stays the default (staging is its confirmation), replace still
+// takes its own tiered confirm. The panel doesn't stay open across the
+// commit as it does for a patchable workload: the object it was editing is
+// not the one that changes.
+func (m *Model) handOffSetImageToRerun(t setImageTarget) {
+	c := t.activeContainer()
+	m.pendingSetImage = nil
+	r := m.stageJobRerun(t.namespace, t.name)
+	r.Image = &kube.JobImageOverride{Container: c.Name, Image: t.composedImage(), InitContainer: c.initContainer}
+	m.pendingJobRerun = r
 }
 
 // armSetImageCommit records what a commit about to start (via actions.Begin)
@@ -489,6 +511,8 @@ func setImageContainerInfos(obj runtime.Object) []setImageContainer {
 		spec = o.Spec.Template.Spec
 	case *batchv1.CronJob:
 		spec = o.Spec.JobTemplate.Spec.Template.Spec
+	case *batchv1.Job:
+		spec = o.Spec.Template.Spec
 	default:
 		return nil
 	}
@@ -777,10 +801,12 @@ func crossWorkloadHistory(ctx context.Context, lister resources.RawLister, kind 
 	}
 	var out []imageHistoryEntry
 	kinds := []kube.ResourceKind{kube.KindDeployment, kube.KindStatefulSet, kube.KindDaemonSet}
-	if kind == kube.KindCronJob {
-		// CronJob's own informer is already warm on this screen, so include
-		// other schedules without making CronJob an extra read for apps views.
-		kinds = append(kinds, kube.KindCronJob)
+	if kind == kube.KindCronJob || kind == kube.KindJob {
+		// The batch informers are already warm on these screens (the CronJobs
+		// list reads Job too), so include other schedules and runs without
+		// making them an extra read for apps views. KindCached below still
+		// skips whichever of the two this session hasn't started.
+		kinds = append(kinds, kube.KindCronJob, kube.KindJob)
 	}
 	for _, k := range kinds {
 		scope := ""
@@ -833,7 +859,7 @@ func containerImageByName(containers []corev1.Container, name string) string {
 }
 
 // workloadArg renders kind as kubectl's short resource arg, the same
-// deploy/sts/ds vocabulary kube.SetImageCommandString's "will run" line
+// deploy/sts/ds/cronjob/job vocabulary kube.SetImageCommandString's "will run" line
 // uses — duplicated here (browse can't import kube's unexported
 // workloadResourceArg) per the repo's package-local-seam convention
 // (execCmd/editCmd already duplicate across task packages the same way).
@@ -845,6 +871,8 @@ func workloadArg(kind kube.ResourceKind) string {
 		return "ds"
 	case kube.KindCronJob:
 		return "cronjob"
+	case kube.KindJob:
+		return "job"
 	default:
 		return "deploy"
 	}
