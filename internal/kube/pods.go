@@ -66,6 +66,14 @@ type Pod struct {
 	// concrete figure instead of a generic "default grace period applies"
 	// (docs/design README.md §8b: "30s").
 	GracePeriodSeconds int64
+	// RunDuration is how long a finished pod ran — Status.StartTime (else
+	// the earliest container start) to the latest container finishedAt,
+	// init containers included. RunDurationKnown is false until the pod has
+	// reached Succeeded/Failed with dated terminations, so a running pod
+	// (whose AGE already answers the question) and kubelet's undated
+	// ContainerStatusUnknown records never render a fabricated figure.
+	RunDuration      time.Duration
+	RunDurationKnown bool
 }
 
 // EphemeralContainerInfo is one row of 5a's EPHEMERAL group (§41e) — a
@@ -248,6 +256,7 @@ func PodFromObject(pod *corev1.Pod) Pod {
 	}
 
 	age := metav1.Now().Sub(pod.CreationTimestamp.Time).Round(0)
+	runDuration, runDurationKnown := podRunDuration(pod)
 	return Pod{
 		Namespace:   pod.Namespace,
 		Name:        pod.Name,
@@ -278,6 +287,8 @@ func PodFromObject(pod *corev1.Pod) Pod {
 		InitContainerInfos:      buildInitContainerInfos(pod),
 		EphemeralContainerInfos: buildEphemeralContainerInfos(pod),
 		LastTermination:         lastTermination,
+		RunDuration:             runDuration,
+		RunDurationKnown:        runDurationKnown,
 		GracePeriodSeconds: func() int64 {
 			if pod.Spec.TerminationGracePeriodSeconds != nil {
 				return *pod.Spec.TerminationGracePeriodSeconds
@@ -285,6 +296,40 @@ func PodFromObject(pod *corev1.Pod) Pod {
 			return 30 // corev1's own default when the field is unset
 		}(),
 	}
+}
+
+// podRunDuration is the wall-clock run of a finished pod: Status.StartTime
+// (when the kubelet accepted it, so image pulls and init containers count —
+// the same span a Job's own startTime/completionTime measures) to the latest
+// container finishedAt. ok is false for a pod still running or with no
+// dated termination to end the span on.
+func podRunDuration(pod *corev1.Pod) (time.Duration, bool) {
+	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+		return 0, false
+	}
+	var earliest, end time.Time
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, s := range statuses {
+			t := s.State.Terminated
+			if t == nil {
+				continue
+			}
+			if !t.StartedAt.IsZero() && (earliest.IsZero() || t.StartedAt.Time.Before(earliest)) {
+				earliest = t.StartedAt.Time
+			}
+			if t.FinishedAt.After(end) {
+				end = t.FinishedAt.Time
+			}
+		}
+	}
+	start := earliest
+	if pod.Status.StartTime != nil && !pod.Status.StartTime.IsZero() {
+		start = pod.Status.StartTime.Time
+	}
+	if start.IsZero() || end.IsZero() || end.Before(start) {
+		return 0, false
+	}
+	return end.Sub(start), true
 }
 
 // formatTolerations renders each toleration as "key=value:Effect" (or

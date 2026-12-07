@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -374,6 +375,39 @@ func TestCompletedJobPodHasNoTerminationBanner(t *testing.T) {
 	}
 	if !strings.Contains(view, "Completed") {
 		t.Fatalf("expected the neutral Completed status line:\n%s", view)
+	}
+}
+
+// TestFinishedPodShowsRunDurationInMetaGrid: a Job pod that ran to
+// completion answers "how long did it take?" beside AGE; a running pod
+// doesn't grow the field.
+func TestFinishedPodShowsRunDurationInMetaGrid(t *testing.T) {
+	pod := completedJobPod("batch-1-x7f2k", "default", "node-a")
+	finished := pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt
+	start := metav1.NewTime(finished.Add(-(3*time.Minute + 12*time.Second)))
+	pod.Status.StartTime = &start
+	lister := fakeLister{objs: map[kube.ResourceKind][]runtime.Object{
+		kube.KindPod: {pod, runningPod("api-1", "default", "node-a")},
+	}}
+	m := New(Config{Session: newSession(), Lister: lister, Namespace: "default", Name: "batch-1-x7f2k"})
+	m.SetSize(120, 40)
+	m = step(t, m, m.Init()())
+	view := plain(m.Render())
+	labels := findLine(t, view, "CONTROLLER")
+	if !strings.Contains(labels, "DURATION") {
+		t.Fatalf("expected a DURATION field in the meta grid:\n%s", view)
+	}
+	lines := strings.Split(view, "\n")
+	idx := slices.Index(lines, labels)
+	if idx < 0 || idx+1 >= len(lines) || !strings.HasSuffix(strings.TrimRight(lines[idx+1], " "), "3m") {
+		t.Fatalf("expected the meta grid's last value (DURATION) to read 3m:\n%s", view)
+	}
+
+	running := New(Config{Session: newSession(), Lister: lister, Namespace: "default", Name: "api-1"})
+	running.SetSize(120, 40)
+	running = step(t, running, running.Init()())
+	if strings.Contains(findLine(t, plain(running.Render()), "CONTROLLER"), "DURATION") {
+		t.Fatalf("a running pod must not show DURATION")
 	}
 }
 

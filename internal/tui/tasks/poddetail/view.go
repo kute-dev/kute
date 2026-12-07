@@ -379,6 +379,15 @@ func (m Model) metaGrid(theme tui.Theme) string {
 		// mock 5a shows "3h" — never kube.Pod.Age's raw Go duration string.
 		{"AGE", shortDur(m.pod.AgeDuration), value},
 	}
+	// A finished pod (a Job's run, typically) answers "how long did it
+	// take?" next to AGE; a running one has nothing to add, so the field
+	// is absent rather than a "–" placeholder.
+	if m.pod.RunDurationKnown {
+		fields = append(fields, struct {
+			label, value string
+			style        lipgloss.Style
+		}{"DURATION", shortDur(m.pod.RunDuration), value})
+	}
 	// mock 5a: label over value, columns aligned across both rows.
 	labels := make([]string, len(fields))
 	values := make([]string, len(fields))

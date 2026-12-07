@@ -449,3 +449,59 @@ func TestPodFromObjectLimitsCoverEveryRunningContainer(t *testing.T) {
 		t.Fatalf("limits = %dm/%d, want 0 when a container has no limit", got.CPULimitMilli, got.MEMLimitBytes)
 	}
 }
+
+func TestPodRunDuration(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) metav1.Time { return metav1.NewTime(t0.Add(d)) }
+	start := at(0)
+	terminated := func(started, finished time.Duration) corev1.ContainerStatus {
+		return corev1.ContainerStatus{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			StartedAt: at(started), FinishedAt: at(finished),
+		}}}
+	}
+	cases := []struct {
+		name   string
+		status corev1.PodStatus
+		want   time.Duration
+		ok     bool
+	}{
+		{
+			name: "succeeded spans startTime to latest finish, init included",
+			status: corev1.PodStatus{
+				Phase: corev1.PodSucceeded, StartTime: &start,
+				InitContainerStatuses: []corev1.ContainerStatus{terminated(5*time.Second, 20*time.Second)},
+				ContainerStatuses:     []corev1.ContainerStatus{terminated(25*time.Second, 3*time.Minute+12*time.Second), terminated(25*time.Second, time.Minute)},
+			},
+			want: 3*time.Minute + 12*time.Second, ok: true,
+		},
+		{
+			name: "failed without startTime falls back to earliest container start",
+			status: corev1.PodStatus{
+				Phase:             corev1.PodFailed,
+				ContainerStatuses: []corev1.ContainerStatus{terminated(10*time.Second, 70*time.Second)},
+			},
+			want: time.Minute, ok: true,
+		},
+		{
+			name: "running pod has no duration",
+			status: corev1.PodStatus{
+				Phase: corev1.PodRunning, StartTime: &start,
+				ContainerStatuses: []corev1.ContainerStatus{terminated(0, time.Minute)},
+			},
+		},
+		{
+			name: "undated termination has no duration",
+			status: corev1.PodStatus{
+				Phase: corev1.PodFailed, StartTime: &start,
+				ContainerStatuses: []corev1.ContainerStatus{{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137}}}},
+			},
+		},
+	}
+	for _, tc := range cases {
+		got := PodFromObject(&corev1.Pod{Status: tc.status})
+		if got.RunDurationKnown != tc.ok || got.RunDuration != tc.want {
+			t.Errorf("%s: RunDuration = %v (known %v), want %v (known %v)", tc.name, got.RunDuration, got.RunDurationKnown, tc.want, tc.ok)
+		}
+	}
+}
